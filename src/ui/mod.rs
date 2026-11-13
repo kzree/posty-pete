@@ -3,6 +3,7 @@ pub mod auto_saved;
 pub mod clipboard;
 pub mod color_swatches;
 pub mod confirm_dialog;
+pub mod context_menu;
 pub mod environments_editor;
 pub mod key_value_editor;
 pub mod loading_bar;

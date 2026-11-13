@@ -1,4 +1,4 @@
-use gpui::{Context, DismissEvent, WeakEntity, Window};
+use gpui::{Context, WeakEntity, Window};
 use gpui_component::{
     list::ListState,
     menu::{PopupMenu, PopupMenuItem},
@@ -7,7 +7,9 @@ use uuid::Uuid;
 
 use super::{LibraryPanel, LibraryPanelEvent, delegate::LibraryDelegate};
 use crate::ui::{
-    confirm_dialog::open_confirm_dialog, environments_editor::delete_message,
+    confirm_dialog::open_confirm_dialog,
+    context_menu::{clear_right_click_on_dismiss, emit_item, update_item},
+    environments_editor::delete_message,
     rename_dialog::open_rename_dialog,
 };
 
@@ -181,175 +183,139 @@ pub(super) fn context_menu(
         return menu;
     }
     clear_right_click_on_dismiss(list, window, cx);
-    match (target, environment) {
-        (Some(target), _) => library_menu(panel, target, menu, cx),
-        (None, Some(id)) => environment_menu(panel, id, menu),
-        (None, None) => menu,
-    }
+    let items = match (target, environment) {
+        (Some(target), _) => library_items(panel, target, cx),
+        (None, Some(id)) => environment_items(panel, id),
+        (None, None) => Vec::new(),
+    };
+    items.into_iter().fold(menu, PopupMenu::item)
 }
 
-/// The list outlines the right-clicked row until this is reset.
-fn clear_right_click_on_dismiss(
-    list: &WeakEntity<ListState<LibraryDelegate>>,
-    window: &mut Window,
-    cx: &mut Context<PopupMenu>,
-) {
-    let menu_entity = cx.entity();
-    window
-        .subscribe(&menu_entity, cx, {
-            let list = list.clone();
-            move |_, _: &DismissEvent, window, cx| {
-                list.update(cx, |list, cx| {
-                    list.set_right_clicked_index(None, window, cx)
-                })
-                .ok();
-            }
-        })
-        .detach();
-}
-
-fn environment_menu(panel: &WeakEntity<LibraryPanel>, id: Uuid, menu: PopupMenu) -> PopupMenu {
-    let (rename_panel, duplicate_panel, delete_panel) =
-        (panel.clone(), panel.clone(), panel.clone());
-    menu.item(
-        PopupMenuItem::new("Rename…").on_click(move |_, window, cx| {
-            rename_panel
-                .update(cx, |panel, cx| panel.rename_environment(id, window, cx))
-                .ok();
+fn environment_items(panel: &WeakEntity<LibraryPanel>, id: Uuid) -> Vec<PopupMenuItem> {
+    vec![
+        update_item("Rename…", panel, move |panel, window, cx| {
+            panel.rename_environment(id, window, cx)
         }),
-    )
-    .item(PopupMenuItem::new("Duplicate").on_click(move |_, _, cx| {
-        duplicate_panel
-            .update(cx, |_, cx| {
-                cx.emit(LibraryPanelEvent::DuplicateSharedEnvironment(id))
-            })
-            .ok();
-    }))
-    .item(
-        PopupMenuItem::new("Delete…").on_click(move |_, window, cx| {
-            delete_panel
-                .update(cx, |panel, cx| panel.delete_environment(id, window, cx))
-                .ok();
+        emit_item("Duplicate", panel, move || {
+            LibraryPanelEvent::DuplicateSharedEnvironment(id)
         }),
-    )
+        update_item("Delete…", panel, move |panel, window, cx| {
+            panel.delete_environment(id, window, cx)
+        }),
+    ]
 }
 
-fn library_menu(
+fn library_items(
     panel: &WeakEntity<LibraryPanel>,
     target: MenuTarget,
-    menu: PopupMenu,
-    cx: &mut Context<PopupMenu>,
-) -> PopupMenu {
-    let mut menu = menu;
-    if let MenuTarget::Request {
-        collection_id,
-        request_id,
-    } = target
-        && panel
-            .upgrade()
-            .is_some_and(|panel| panel.read(cx).dirty_request == Some(request_id))
-    {
-        let panel = panel.clone();
-        menu = menu
-            .item(
-                PopupMenuItem::new("Revert changes…").on_click(move |_, _, cx| {
-                    panel
-                        .update(cx, |_, cx| {
-                            cx.emit(LibraryPanelEvent::RevertRequest {
-                                collection_id,
-                                request_id,
-                            })
-                        })
-                        .ok();
-                }),
-            )
-            .separator();
+    cx: &Context<PopupMenu>,
+) -> Vec<PopupMenuItem> {
+    let state = panel.upgrade();
+    let state = state.as_ref().map(|panel| panel.read(cx));
+    let dirty = matches!(target, MenuTarget::Request { request_id, .. }
+        if state.is_some_and(|panel| panel.dirty_request == Some(request_id)));
+    let imported = matches!(target, MenuTarget::Collection(id)
+        if state.is_some_and(|panel| panel.list.read(cx).delegate().is_imported(id)));
+    group_items(panel, target, dirty, imported)
+}
+
+/// The groups that apply to `target`, each followed by a separator, then the
+/// item actions.
+fn group_items(
+    panel: &WeakEntity<LibraryPanel>,
+    target: MenuTarget,
+    dirty: bool,
+    imported: bool,
+) -> Vec<PopupMenuItem> {
+    let groups = [
+        revert_items(panel, target, dirty),
+        add_items(panel, target),
+        spec_items(panel, target, imported),
+    ];
+    groups
+        .into_iter()
+        .filter(|group| !group.is_empty())
+        .flat_map(|group| group.into_iter().chain([PopupMenuItem::separator()]))
+        .chain(item_actions(panel, target))
+        .collect()
+}
+
+fn revert_items(
+    panel: &WeakEntity<LibraryPanel>,
+    target: MenuTarget,
+    dirty: bool,
+) -> Vec<PopupMenuItem> {
+    match target {
+        MenuTarget::Request {
+            collection_id,
+            request_id,
+        } if dirty => vec![emit_item("Revert changes…", panel, move || {
+            LibraryPanelEvent::RevertRequest {
+                collection_id,
+                request_id,
+            }
+        })],
+        _ => Vec::new(),
     }
-    if let Some(parent) = target.container() {
-        let (add_request_panel, add_folder_panel) = (panel.clone(), panel.clone());
-        menu = menu
-            .item(PopupMenuItem::new("Add request").on_click(move |_, _, cx| {
-                add_request_panel
-                    .update(cx, |panel, cx| panel.add_request(parent, cx))
-                    .ok();
-            }))
-            .item(
-                PopupMenuItem::new("Add folder").on_click(move |_, window, cx| {
-                    add_folder_panel
-                        .update(cx, |panel, cx| panel.add_folder(parent, window, cx))
-                        .ok();
-                }),
-            )
-            .separator();
-    }
-    if let MenuTarget::Collection(collection_id) = target
-        && panel.upgrade().is_some_and(|panel| {
-            panel
-                .read(cx)
-                .list
-                .read(cx)
-                .delegate()
-                .is_imported(collection_id)
-        })
-    {
-        let panel = panel.clone();
-        menu = menu
-            .item(
-                PopupMenuItem::new("Update from spec…").on_click(move |_, _, cx| {
-                    panel
-                        .update(cx, |_, cx| {
-                            cx.emit(LibraryPanelEvent::UpdateFromSpec(collection_id))
-                        })
-                        .ok();
-                }),
-            )
-            .separator();
-    }
-    let rename_panel = panel.clone();
-    menu = menu.item(
-        PopupMenuItem::new("Rename…").on_click(move |_, window, cx| {
-            rename_panel
-                .update(cx, |panel, cx| panel.rename(target, window, cx))
-                .ok();
+}
+
+fn add_items(panel: &WeakEntity<LibraryPanel>, target: MenuTarget) -> Vec<PopupMenuItem> {
+    let Some(parent) = target.container() else {
+        return Vec::new();
+    };
+    vec![
+        update_item("Add request", panel, move |panel, _, cx| {
+            panel.add_request(parent, cx)
         }),
-    );
+        update_item("Add folder", panel, move |panel, window, cx| {
+            panel.add_folder(parent, window, cx)
+        }),
+    ]
+}
+
+fn spec_items(
+    panel: &WeakEntity<LibraryPanel>,
+    target: MenuTarget,
+    imported: bool,
+) -> Vec<PopupMenuItem> {
+    match target {
+        MenuTarget::Collection(id) if imported => {
+            vec![emit_item("Update from spec…", panel, move || {
+                LibraryPanelEvent::UpdateFromSpec(id)
+            })]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Rename, duplicate, move to and delete.
+fn item_actions(panel: &WeakEntity<LibraryPanel>, target: MenuTarget) -> Vec<PopupMenuItem> {
+    let mut items = vec![update_item("Rename…", panel, move |panel, window, cx| {
+        panel.rename(target, window, cx)
+    })];
     if let MenuTarget::Request {
         collection_id,
         request_id,
     } = target
     {
-        let panel = panel.clone();
-        menu = menu.item(
-            PopupMenuItem::new("Duplicate request").on_click(move |_, _, cx| {
-                panel
-                    .update(cx, |_, cx| {
-                        cx.emit(LibraryPanelEvent::DuplicateRequest {
-                            collection_id,
-                            request_id,
-                        })
-                    })
-                    .ok();
-            }),
-        );
+        items.push(emit_item("Duplicate request", panel, move || {
+            LibraryPanelEvent::DuplicateRequest {
+                collection_id,
+                request_id,
+            }
+        }));
     }
     if !matches!(target, MenuTarget::Collection(_)) {
-        let panel = panel.clone();
-        menu = menu.item(
-            PopupMenuItem::new("Move to…").on_click(move |_, window, cx| {
-                panel
-                    .update(cx, |panel, cx| panel.move_to(target, window, cx))
-                    .ok();
-            }),
-        );
+        items.push(update_item(
+            "Move to…",
+            panel,
+            move |panel, window, cx| panel.move_to(target, window, cx),
+        ));
     }
-    let delete_panel = panel.clone();
-    menu.item(
-        PopupMenuItem::new("Delete…").on_click(move |_, window, cx| {
-            delete_panel
-                .update(cx, |panel, cx| panel.delete(target, window, cx))
-                .ok();
-        }),
-    )
+    items.push(update_item("Delete…", panel, move |panel, window, cx| {
+        panel.delete(target, window, cx)
+    }));
+    items
 }
 
 /// A collection, folder or request row that has a context menu.
@@ -422,7 +388,7 @@ impl Container {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sidebar::library_panel::test_support::fixture;
+    use crate::{sidebar::library_panel::test_support::fixture, ui::context_menu::describe};
 
     #[test]
     fn menu_targets_are_collections_folders_and_requests() {
@@ -474,5 +440,103 @@ mod tests {
         );
         assert_eq!(folder.container().unwrap().id(), ids.outer);
         assert_eq!(delegate.menu_target_at(99), None);
+    }
+
+    fn library_labels(target: MenuTarget, dirty: bool, imported: bool) -> Vec<String> {
+        describe(&group_items(
+            &WeakEntity::new_invalid(),
+            target,
+            dirty,
+            imported,
+        ))
+    }
+
+    #[test]
+    fn menu_items_for_each_target() {
+        let (collection_id, item_id) = (Uuid::new_v4(), Uuid::new_v4());
+        let request = MenuTarget::Request {
+            collection_id,
+            request_id: item_id,
+        };
+        let folder = MenuTarget::Folder {
+            collection_id,
+            folder_id: item_id,
+        };
+        let collection = MenuTarget::Collection(collection_id);
+
+        assert_eq!(
+            library_labels(request, false, false),
+            ["Rename…", "Duplicate request", "Move to…", "Delete…"]
+        );
+        assert_eq!(
+            library_labels(request, true, false),
+            [
+                "Revert changes…",
+                "---",
+                "Rename…",
+                "Duplicate request",
+                "Move to…",
+                "Delete…"
+            ]
+        );
+        assert_eq!(
+            library_labels(folder, false, false),
+            [
+                "Add request",
+                "Add folder",
+                "---",
+                "Rename…",
+                "Move to…",
+                "Delete…"
+            ]
+        );
+        assert_eq!(
+            library_labels(collection, false, false),
+            ["Add request", "Add folder", "---", "Rename…", "Delete…"]
+        );
+        assert_eq!(
+            library_labels(collection, false, true),
+            [
+                "Add request",
+                "Add folder",
+                "---",
+                "Update from spec…",
+                "---",
+                "Rename…",
+                "Delete…"
+            ]
+        );
+        assert_eq!(
+            describe(&environment_items(
+                &WeakEntity::new_invalid(),
+                Uuid::new_v4()
+            )),
+            ["Rename…", "Duplicate", "Delete…"]
+        );
+    }
+
+    #[test]
+    fn dirty_and_imported_only_apply_to_their_targets() {
+        let folder = MenuTarget::Folder {
+            collection_id: Uuid::new_v4(),
+            folder_id: Uuid::new_v4(),
+        };
+        assert_eq!(
+            library_labels(folder, true, true),
+            library_labels(folder, false, false)
+        );
+        let request = MenuTarget::Request {
+            collection_id: Uuid::new_v4(),
+            request_id: Uuid::new_v4(),
+        };
+        assert_eq!(
+            library_labels(request, false, true),
+            library_labels(request, false, false)
+        );
+        let collection = MenuTarget::Collection(Uuid::new_v4());
+        assert_eq!(
+            library_labels(collection, true, false),
+            library_labels(collection, false, false)
+        );
     }
 }
