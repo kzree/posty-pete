@@ -277,123 +277,99 @@ impl SpecUpdateDialog {
         choices: &Choices,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let muted = cx.theme().muted_foreground;
-        let mut sections: Vec<AnyElement> = Vec::new();
-        if let Some(label) = &plan.source {
-            sections.push(
-                div()
-                    .text_sm()
-                    .min_w_0()
-                    .truncate()
-                    .child(format!("Source changes to {label}"))
-                    .into_any_element(),
-            );
-        }
-        if let Some((old, new)) = &plan.version {
-            sections.push(
-                div()
-                    .text_sm()
-                    .text_color(muted)
-                    .child(format!("Version {old} → {new}"))
-                    .into_any_element(),
-            );
-        }
-        if !plan.added.is_empty() {
-            let rows = plan.added.iter().map(|change| request_row(change, cx));
-            sections.push(section("Added", plan.added.len(), None, rows, cx));
-        }
-        if !plan.updated.is_empty() {
-            let rows = plan.updated.iter().map(|change| request_row(change, cx));
-            sections.push(section("Updated", plan.updated.len(), None, rows, cx));
-        }
-        if !plan.conflicts.is_empty() {
-            let rows = plan.conflicts.iter().enumerate().map(|(ix, change)| {
-                let id = change.id;
-                request_row(change, cx)
-                    .child(
-                        Checkbox::new(("spec-update-use-spec", ix))
-                            .small()
-                            .label("Use the spec's version")
-                            .checked(choices.use_spec.contains(&id))
-                            .on_click(cx.listener(move |this, checked: &bool, _, cx| {
-                                this.toggle(Toggle::UseSpec(id), *checked, cx)
-                            })),
-                    )
-                    .into_any_element()
-            });
-            sections.push(section(
-                "Conflicts",
-                plan.conflicts.len(),
-                Some("You and the spec both changed these. Your version stays unless you choose the spec's."),
-                rows,
-                cx,
-            ));
-        }
-        if !plan.removed.is_empty() {
-            let rows = plan.removed.iter().enumerate().map(|(ix, removal)| {
-                let id = removal.id;
-                let change = RequestChange {
-                    id,
-                    name: removal.name.clone(),
-                    method: removal.method,
-                    note: removal.edited.then(|| "Edited".to_string()),
-                };
-                request_row(&change, cx)
-                    .child(
-                        Checkbox::new(("spec-update-remove", ix))
-                            .small()
-                            .label("Remove")
-                            .checked(choices.remove.contains(&id))
-                            .on_click(cx.listener(move |this, checked: &bool, _, cx| {
-                                this.toggle(Toggle::Remove(id), *checked, cx)
-                            })),
-                    )
-                    .into_any_element()
-            });
-            sections.push(section(
-                "Removed from the spec",
-                plan.removed.len(),
-                Some("Requests you edited are kept unless you remove them. Kept requests are no longer updated."),
-                rows,
-                cx,
-            ));
-        }
-        if !plan.kept.is_empty() {
-            let rows = plan.kept.iter().map(|change| request_row(change, cx));
-            sections.push(section(
+        let sections = [
+            source_line(plan),
+            version_line(plan, cx),
+            request_section("Added", &plan.added, None, cx),
+            request_section("Updated", &plan.updated, None, cx),
+            self.render_conflicts(plan, choices, cx),
+            self.render_removals(plan, choices, cx),
+            request_section(
                 "Kept (your edits)",
-                plan.kept.len(),
+                &plan.kept,
                 Some("The spec didn't change these, so your edits stay."),
-                rows,
                 cx,
-            ));
-        }
-        if let Some(variables) = self.render_variables(plan, choices, cx) {
-            sections.push(variables);
-        }
-        let auth = match plan.auth {
-            AuthChange::Unchanged => None,
-            AuthChange::Updated => Some("The collection's auth changes to the spec's."),
-            AuthChange::KeptYours => {
-                Some("The spec changed the collection's auth, but so did you. Yours stays.")
-            }
-        };
-        if let Some(text) = auth {
-            sections.push(
-                v_flex()
-                    .gap_1()
-                    .child(section_title("Authorization"))
-                    .child(div().text_sm().child(text))
-                    .into_any_element(),
-            );
-        }
+            ),
+            self.render_variables(plan, choices, cx),
+            auth_section(plan.auth),
+        ];
         v_flex()
             .id("spec-update-plan")
             .gap_4()
             .max_h(px(380.))
             .overflow_y_scroll()
-            .children(sections)
+            .children(sections.into_iter().flatten())
             .into_any_element()
+    }
+
+    fn render_conflicts(
+        &self,
+        plan: &UpdatePlan,
+        choices: &Choices,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if plan.conflicts.is_empty() {
+            return None;
+        }
+        let rows = plan.conflicts.iter().enumerate().map(|(ix, change)| {
+            let id = change.id;
+            request_row(change, cx).child(
+                Checkbox::new(("spec-update-use-spec", ix))
+                    .small()
+                    .label("Use the spec's version")
+                    .checked(choices.use_spec.contains(&id))
+                    .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                        this.toggle(Toggle::UseSpec(id), *checked, cx)
+                    })),
+            )
+        });
+        Some(section(
+            "Conflicts",
+            plan.conflicts.len(),
+            Some(
+                "You and the spec both changed these. Your version stays unless you choose the spec's.",
+            ),
+            rows,
+            cx,
+        ))
+    }
+
+    fn render_removals(
+        &self,
+        plan: &UpdatePlan,
+        choices: &Choices,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if plan.removed.is_empty() {
+            return None;
+        }
+        let rows = plan.removed.iter().enumerate().map(|(ix, removal)| {
+            let id = removal.id;
+            let change = RequestChange {
+                id,
+                name: removal.name.clone(),
+                method: removal.method,
+                note: removal.edited.then(|| "Edited".to_string()),
+            };
+            request_row(&change, cx).child(
+                Checkbox::new(("spec-update-remove", ix))
+                    .small()
+                    .label("Remove")
+                    .checked(choices.remove.contains(&id))
+                    .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                        this.toggle(Toggle::Remove(id), *checked, cx)
+                    })),
+            )
+        });
+        Some(section(
+            "Removed from the spec",
+            plan.removed.len(),
+            Some(
+                "Requests you edited are kept unless you remove them. Kept requests are no longer updated.",
+            ),
+            rows,
+            cx,
+        ))
     }
 
     fn render_variables(
@@ -491,6 +467,58 @@ fn section(
         .children(hint.map(|hint| div().text_xs().text_color(muted).child(hint)))
         .children(rows)
         .into_any_element()
+}
+
+fn request_section(
+    title: &'static str,
+    changes: &[RequestChange],
+    hint: Option<&'static str>,
+    cx: &App,
+) -> Option<AnyElement> {
+    (!changes.is_empty()).then(|| {
+        let rows = changes.iter().map(|change| request_row(change, cx));
+        section(title, changes.len(), hint, rows, cx)
+    })
+}
+
+fn source_line(plan: &UpdatePlan) -> Option<AnyElement> {
+    let label = plan.source.as_ref()?;
+    Some(
+        div()
+            .text_sm()
+            .min_w_0()
+            .truncate()
+            .child(format!("Source changes to {label}"))
+            .into_any_element(),
+    )
+}
+
+fn version_line(plan: &UpdatePlan, cx: &App) -> Option<AnyElement> {
+    let (old, new) = plan.version.as_ref()?;
+    Some(
+        div()
+            .text_sm()
+            .text_color(cx.theme().muted_foreground)
+            .child(format!("Version {old} → {new}"))
+            .into_any_element(),
+    )
+}
+
+fn auth_section(auth: AuthChange) -> Option<AnyElement> {
+    let text = match auth {
+        AuthChange::Unchanged => return None,
+        AuthChange::Updated => "The collection's auth changes to the spec's.",
+        AuthChange::KeptYours => {
+            "The spec changed the collection's auth, but so did you. Yours stays."
+        }
+    };
+    Some(
+        v_flex()
+            .gap_1()
+            .child(section_title("Authorization"))
+            .child(div().text_sm().child(text))
+            .into_any_element(),
+    )
 }
 
 fn request_row(change: &RequestChange, cx: &App) -> gpui::Div {
