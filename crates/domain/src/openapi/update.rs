@@ -2,6 +2,8 @@
 //! the user's edits. Requests and folders match by their origin key, and the
 //! hash stored with it tells whether the user or the spec changed one since.
 
+mod matching;
+
 use std::collections::{HashMap, HashSet};
 
 use uuid::Uuid;
@@ -12,6 +14,7 @@ use crate::{
     },
     request::{HttpMethod, KeyValue},
 };
+use matching::{Entry, Kind, Matched, origin_key};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RequestChange {
@@ -120,66 +123,19 @@ impl UpdatePlan {
 /// Compares `current` with `fresh`, a new import of its spec.
 pub fn plan(current: &Collection, fresh: &Collection) -> UpdatePlan {
     let analysis = Analysis::new(current, fresh);
-    let change = |saved: &SavedRequest, note: Option<String>| RequestChange {
-        id: saved.id,
-        name: saved.name.clone(),
-        method: saved.request.method,
-        note,
-    };
-    let mut plan = UpdatePlan {
-        added: Vec::new(),
-        updated: Vec::new(),
-        conflicts: Vec::new(),
-        removed: Vec::new(),
-        kept: Vec::new(),
-        variables_added: analysis
-            .variables
-            .added
-            .iter()
-            .map(|row| row.key.clone())
-            .collect(),
-        variables_updated: analysis
-            .variables
-            .updated
-            .iter()
-            .map(|(key, _)| key.clone())
-            .collect(),
+    UpdatePlan {
+        added: analysis.added(),
+        updated: analysis.updated(fresh),
+        conflicts: analysis.with_kind(Kind::Conflict),
+        removed: analysis.removals(),
+        kept: analysis.with_kind(Kind::Kept),
+        variables_added: analysis.variables.added_keys(),
+        variables_updated: analysis.variables.updated_keys(),
         variables_unused: analysis.variables.unused.clone(),
         auth: analysis.auth,
         version: analysis.version.clone(),
         source: analysis.source.clone(),
-    };
-    for entry in &analysis.entries {
-        let matched = match entry {
-            Entry::Matched(matched) => matched,
-            Entry::Added { fresh, .. } => {
-                plan.added.push(change(fresh, None));
-                continue;
-            }
-        };
-        let note = matched.moves.then(|| moves_to(matched.fresh_tag, fresh));
-        match matched.kind {
-            Kind::Updated => plan.updated.push(RequestChange {
-                id: matched.current.id,
-                ..change(matched.fresh, note)
-            }),
-            Kind::Unchanged if matched.moves => plan.updated.push(change(matched.current, note)),
-            Kind::Conflict => plan.conflicts.push(change(matched.current, None)),
-            Kind::Kept => plan.kept.push(change(matched.current, None)),
-            Kind::Unchanged | Kind::Converged => {}
-        }
     }
-    plan.removed = analysis
-        .removed
-        .iter()
-        .map(|(saved, edited)| Removal {
-            id: saved.id,
-            name: saved.name.clone(),
-            method: saved.request.method,
-            edited: *edited,
-        })
-        .collect();
-    plan
 }
 
 /// Applies the update with `choices` and returns the updated collection.
@@ -188,10 +144,29 @@ pub fn plan(current: &Collection, fresh: &Collection) -> UpdatePlan {
 pub fn apply(current: &Collection, fresh: &Collection, choices: &Choices) -> Collection {
     let analysis = Analysis::new(current, fresh);
     let mut updated = current.clone();
-    let orders = sibling_orders(fresh);
     let filled_import_folders = import_folders(&current.items, |folder| !folder.items.is_empty());
+    apply_removals(&mut updated, &analysis.removed, choices);
+    apply_entries(&mut updated, &analysis.entries, fresh, choices);
+    remove_emptied_folders(&mut updated, fresh, &filled_import_folders);
+    apply_variables(&mut updated, &analysis.variables, choices);
+    if analysis.auth == AuthChange::Updated {
+        updated.auth = fresh.auth.clone();
+    }
+    updated.source = updated_source(current, fresh, &analysis.variables);
+    updated
+}
 
-    for (saved, edited) in &analysis.removed {
+fn request_change(saved: &SavedRequest, note: Option<String>) -> RequestChange {
+    RequestChange {
+        id: saved.id,
+        name: saved.name.clone(),
+        method: saved.request.method,
+        note,
+    }
+}
+
+fn apply_removals(updated: &mut Collection, removed: &[(&SavedRequest, bool)], choices: &Choices) {
+    for (saved, edited) in removed {
         let checked = choices.remove.contains(&saved.id);
         if checked && (!edited || choices.edited.contains(&saved.id)) {
             updated.remove(saved.id);
@@ -199,43 +174,63 @@ pub fn apply(current: &Collection, fresh: &Collection, choices: &Choices) -> Col
             kept.origin = None;
         }
     }
+}
 
-    for entry in &analysis.entries {
+fn apply_entries(
+    updated: &mut Collection,
+    entries: &[Entry],
+    fresh: &Collection,
+    choices: &Choices,
+) {
+    let orders = sibling_orders(fresh);
+    for entry in entries {
         match entry {
             Entry::Added { fresh: saved, tag } => {
                 let key = ItemKey::Request(origin_key(saved));
                 let item = Item::Request((*saved).clone());
-                insert(&mut updated, item, &key, *tag, fresh, &orders);
+                insert(updated, item, &key, *tag, fresh, &orders);
             }
-            Entry::Matched(matched) => {
-                let id = matched.current.id;
-                let take_spec = match matched.kind {
-                    Kind::Updated => true,
-                    Kind::Conflict => choices.use_spec.contains(&id),
-                    Kind::Unchanged | Kind::Kept | Kind::Converged => false,
-                };
-                let Some(saved) = updated.find_request_mut(id) else {
-                    continue;
-                };
-                if take_spec {
-                    saved.name = matched.fresh.name.clone();
-                    saved.request = matched.fresh.request.clone();
-                }
-                saved.origin = matched.fresh.origin.clone();
-                if matched.moves
-                    && let Some(item) = updated.remove(id)
-                {
-                    let key = ItemKey::Request(origin_key(matched.fresh));
-                    insert(&mut updated, item, &key, matched.fresh_tag, fresh, &orders);
-                }
-            }
+            Entry::Matched(matched) => apply_matched(updated, matched, fresh, choices, &orders),
         }
     }
+}
 
+fn apply_matched(
+    updated: &mut Collection,
+    matched: &Matched,
+    fresh: &Collection,
+    choices: &Choices,
+    orders: &HashMap<Option<&str>, Vec<ItemKey>>,
+) {
+    let id = matched.current.id;
+    let take_spec = match matched.kind {
+        Kind::Updated => true,
+        Kind::Conflict => choices.use_spec.contains(&id),
+        Kind::Unchanged | Kind::Kept | Kind::Converged => false,
+    };
+    let Some(saved) = updated.find_request_mut(id) else {
+        return;
+    };
+    if take_spec {
+        saved.name = matched.fresh.name.clone();
+        saved.request = matched.fresh.request.clone();
+    }
+    saved.origin = matched.fresh.origin.clone();
+    if matched.moves
+        && let Some(item) = updated.remove(id)
+    {
+        let key = ItemKey::Request(origin_key(matched.fresh));
+        insert(updated, item, &key, matched.fresh_tag, fresh, orders);
+    }
+}
+
+/// Removes import folders the update emptied, unless the spec still has
+/// their tag or the user changed them.
+fn remove_emptied_folders(updated: &mut Collection, fresh: &Collection, filled: &[Uuid]) {
     let fresh_tags: HashSet<&str> = fresh_folder_tags(&fresh.items);
     let emptied = import_folders(&updated.items, |folder| {
         folder.items.is_empty()
-            && filled_import_folders.contains(&folder.id)
+            && filled.contains(&folder.id)
             && folder.origin.as_ref().is_some_and(|origin| {
                 !fresh_tags.contains(origin.key.as_str()) && origin.hash == folder.content_hash()
             })
@@ -243,8 +238,9 @@ pub fn apply(current: &Collection, fresh: &Collection, choices: &Choices) -> Col
     for id in emptied {
         updated.remove(id);
     }
+}
 
-    let variables = &analysis.variables;
+fn apply_variables(updated: &mut Collection, variables: &VariableChanges, choices: &Choices) {
     for (key, value) in &variables.updated {
         if let Some(row) = updated.variables.iter_mut().find(|row| &row.key == key) {
             row.value = value.clone();
@@ -254,12 +250,14 @@ pub fn apply(current: &Collection, fresh: &Collection, choices: &Choices) -> Col
     updated.variables.retain(|row| {
         !(choices.remove_variables.contains(&row.key) && variables.unused.contains(&row.key))
     });
+}
 
-    if analysis.auth == AuthChange::Updated {
-        updated.auth = fresh.auth.clone();
-    }
-
-    updated.source = fresh
+fn updated_source(
+    current: &Collection,
+    fresh: &Collection,
+    variables: &VariableChanges,
+) -> Option<CollectionSource> {
+    fresh
         .source
         .clone()
         .or_else(|| current.source.clone())
@@ -267,45 +265,7 @@ pub fn apply(current: &Collection, fresh: &Collection, choices: &Choices) -> Col
             variables: variables.owned.clone(),
             auth_hash: auth_hash(&fresh.auth),
             ..source
-        });
-    updated
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
-    /// Neither side changed it.
-    Unchanged,
-    /// Only the spec changed it.
-    Updated,
-    /// Only the user changed it.
-    Kept,
-    Conflict,
-    /// Both changed it the same way.
-    Converged,
-}
-
-struct Matched<'a> {
-    current: &'a SavedRequest,
-    fresh: &'a SavedRequest,
-    fresh_tag: Option<&'a str>,
-    kind: Kind,
-    /// Unedited, in an import-created place, and the spec gives it another tag.
-    moves: bool,
-}
-
-enum Entry<'a> {
-    Matched(Matched<'a>),
-    Added {
-        fresh: &'a SavedRequest,
-        tag: Option<&'a str>,
-    },
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Placement<'a> {
-    Root,
-    ImportFolder(&'a str),
-    UserFolder,
+        })
 }
 
 #[derive(Default)]
@@ -315,6 +275,16 @@ struct VariableChanges {
     unused: Vec<String>,
     /// What the import owns afterwards.
     owned: Vec<Origin>,
+}
+
+impl VariableChanges {
+    fn added_keys(&self) -> Vec<String> {
+        self.added.iter().map(|row| row.key.clone()).collect()
+    }
+
+    fn updated_keys(&self) -> Vec<String> {
+        self.updated.iter().map(|(key, _)| key.clone()).collect()
+    }
 }
 
 struct Analysis<'a> {
@@ -329,106 +299,104 @@ struct Analysis<'a> {
 
 impl<'a> Analysis<'a> {
     fn new(current: &'a Collection, fresh: &'a Collection) -> Self {
-        let mut placed = Vec::new();
-        collect_current(&current.items, Placement::Root, &mut placed);
-        let mut by_key: HashMap<&str, (&SavedRequest, Placement)> = HashMap::new();
-        for (saved, placement) in placed.iter().copied() {
-            by_key
-                .entry(origin_key(saved))
-                .or_insert((saved, placement));
-        }
-
-        let mut fresh_requests = Vec::new();
-        collect_fresh(&fresh.items, None, &mut fresh_requests);
-        let fresh_keys: HashSet<&str> = fresh_requests
-            .iter()
-            .map(|(saved, _)| origin_key(saved))
-            .collect();
-
-        let entries = fresh_requests
-            .iter()
-            .map(|&(fresh_saved, fresh_tag)| {
-                let Some(&(current_saved, placement)) = by_key.get(origin_key(fresh_saved)) else {
-                    return Entry::Added {
-                        fresh: fresh_saved,
-                        tag: fresh_tag,
-                    };
-                };
-                let stored = stored_hash(current_saved);
-                let now = current_saved.content_hash();
-                let spec = stored_hash(fresh_saved);
-                let edited = now != stored;
-                let kind = match (edited, spec != stored) {
-                    (false, false) => Kind::Unchanged,
-                    (false, true) => Kind::Updated,
-                    (true, false) => Kind::Kept,
-                    (true, true) if now == spec => Kind::Converged,
-                    (true, true) => Kind::Conflict,
-                };
-                let untagged = current_saved
-                    .origin
-                    .as_ref()
-                    .is_some_and(|origin| origin.untagged);
-                let current_tag = match placement {
-                    Placement::Root if untagged => Some(None),
-                    Placement::Root => None,
-                    Placement::ImportFolder(tag) => Some(Some(tag)),
-                    Placement::UserFolder => None,
-                };
-                let moves = !edited && current_tag.is_some_and(|tag| tag != fresh_tag);
-                Entry::Matched(Matched {
-                    current: current_saved,
-                    fresh: fresh_saved,
-                    fresh_tag,
-                    kind,
-                    moves,
-                })
-            })
-            .collect();
-
-        let mut seen = HashSet::new();
-        let removed = placed
-            .iter()
-            .map(|(saved, _)| *saved)
-            .filter(|saved| seen.insert(origin_key(saved)))
-            .filter(|saved| !fresh_keys.contains(origin_key(saved)))
-            .map(|saved| (saved, saved.content_hash() != stored_hash(saved)))
-            .collect();
-
-        let (old_source, new_source) = (current.source.as_ref(), fresh.source.as_ref());
-        let stored_auth = old_source.map(|source| source.auth_hash.as_str());
-        let new_auth = auth_hash(&fresh.auth);
-        let now_auth = auth_hash(&current.auth);
-        let auth = if Some(new_auth.as_str()) == stored_auth || now_auth == new_auth {
-            AuthChange::Unchanged
-        } else if Some(now_auth.as_str()) == stored_auth {
-            AuthChange::Updated
-        } else {
-            AuthChange::KeptYours
-        };
-
-        let version = match (old_source, new_source) {
-            (Some(old), Some(new)) if old.version != new.version => {
-                Some((old.version.clone(), new.version.clone()))
-            }
-            _ => None,
-        };
-        let source = match (old_source, new_source) {
-            (Some(old), Some(new)) if (old.kind, &old.location) != (new.kind, &new.location) => {
-                Some(new.location.label())
-            }
-            (None, Some(new)) => Some(new.location.label()),
-            _ => None,
-        };
-
+        let placed = matching::imported_requests(current);
+        let fresh_requests = matching::spec_requests(fresh);
         Self {
-            entries,
-            removed,
+            entries: matching::entries(&placed, &fresh_requests),
+            removed: matching::removed(&placed, &fresh_requests),
             variables: variable_changes(current, fresh),
-            auth,
-            version,
-            source,
+            auth: auth_change(current, fresh),
+            version: version_change(current, fresh),
+            source: source_change(current, fresh),
         }
+    }
+
+    fn matched(&self) -> impl Iterator<Item = &Matched<'a>> {
+        self.entries.iter().filter_map(|entry| match entry {
+            Entry::Matched(matched) => Some(matched),
+            Entry::Added { .. } => None,
+        })
+    }
+
+    fn added(&self) -> Vec<RequestChange> {
+        self.entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Added { fresh, .. } => Some(request_change(fresh, None)),
+                Entry::Matched(_) => None,
+            })
+            .collect()
+    }
+
+    /// Requests that take the spec's version, and unchanged ones that move.
+    fn updated(&self, fresh: &Collection) -> Vec<RequestChange> {
+        self.matched()
+            .filter_map(|matched| {
+                let note = matched.moves.then(|| moves_to(matched.fresh_tag, fresh));
+                match matched.kind {
+                    Kind::Updated => Some(RequestChange {
+                        id: matched.current.id,
+                        ..request_change(matched.fresh, note)
+                    }),
+                    Kind::Unchanged if matched.moves => Some(request_change(matched.current, note)),
+                    _ => None,
+                }
+            })
+            .collect()
+    }
+
+    fn with_kind(&self, kind: Kind) -> Vec<RequestChange> {
+        self.matched()
+            .filter(|matched| matched.kind == kind)
+            .map(|matched| request_change(matched.current, None))
+            .collect()
+    }
+
+    fn removals(&self) -> Vec<Removal> {
+        self.removed
+            .iter()
+            .map(|(saved, edited)| Removal {
+                id: saved.id,
+                name: saved.name.clone(),
+                method: saved.request.method,
+                edited: *edited,
+            })
+            .collect()
+    }
+}
+
+fn auth_change(current: &Collection, fresh: &Collection) -> AuthChange {
+    let stored = current
+        .source
+        .as_ref()
+        .map(|source| source.auth_hash.as_str());
+    let new = auth_hash(&fresh.auth);
+    let now = auth_hash(&current.auth);
+    if Some(new.as_str()) == stored || now == new {
+        AuthChange::Unchanged
+    } else if Some(now.as_str()) == stored {
+        AuthChange::Updated
+    } else {
+        AuthChange::KeptYours
+    }
+}
+
+fn version_change(current: &Collection, fresh: &Collection) -> Option<(String, String)> {
+    match (current.source.as_ref(), fresh.source.as_ref()) {
+        (Some(old), Some(new)) if old.version != new.version => {
+            Some((old.version.clone(), new.version.clone()))
+        }
+        _ => None,
+    }
+}
+
+fn source_change(current: &Collection, fresh: &Collection) -> Option<String> {
+    match (current.source.as_ref(), fresh.source.as_ref()) {
+        (Some(old), Some(new)) if (old.kind, &old.location) != (new.kind, &new.location) => {
+            Some(new.location.label())
+        }
+        (None, Some(new)) => Some(new.location.label()),
+        _ => None,
     }
 }
 
@@ -483,59 +451,6 @@ fn variable_changes(current: &Collection, fresh: &Collection) -> VariableChanges
         .map(str::to_owned)
         .collect();
     changes
-}
-
-fn origin_key(saved: &SavedRequest) -> &str {
-    saved
-        .origin
-        .as_ref()
-        .map_or("", |origin| origin.key.as_str())
-}
-
-fn stored_hash(saved: &SavedRequest) -> &str {
-    saved
-        .origin
-        .as_ref()
-        .map_or("", |origin| origin.hash.as_str())
-}
-
-/// The imported requests, each with where it sits.
-fn collect_current<'a>(
-    items: &'a [Item],
-    placement: Placement<'a>,
-    out: &mut Vec<(&'a SavedRequest, Placement<'a>)>,
-) {
-    for item in items {
-        match item {
-            Item::Request(saved) if saved.origin.is_some() => out.push((saved, placement)),
-            Item::Request(_) => {}
-            Item::Folder(folder) => {
-                let inner = match &folder.origin {
-                    Some(origin) => Placement::ImportFolder(&origin.key),
-                    None => Placement::UserFolder,
-                };
-                collect_current(&folder.items, inner, out);
-            }
-        }
-    }
-}
-
-/// The spec's requests, each with its tag.
-fn collect_fresh<'a>(
-    items: &'a [Item],
-    tag: Option<&'a str>,
-    out: &mut Vec<(&'a SavedRequest, Option<&'a str>)>,
-) {
-    for item in items {
-        match item {
-            Item::Request(saved) if saved.origin.is_some() => out.push((saved, tag)),
-            Item::Request(_) => {}
-            Item::Folder(folder) => {
-                let inner = folder.origin.as_ref().map(|origin| origin.key.as_str());
-                collect_fresh(&folder.items, inner.or(tag), out);
-            }
-        }
-    }
 }
 
 fn fresh_folder_tags(items: &[Item]) -> HashSet<&str> {
