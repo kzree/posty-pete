@@ -82,3 +82,4 @@ Consult them for gpui and gpui-component questions, but keep in mind:
 - When citing docs, say which version they're for. gpui changes quickly, so check the pinned version in `Cargo.toml`/`Cargo.lock` before giving API advice.
 - Keep reviews focused: real bugs and meaningful improvements first, nitpicks last (or skip them).
 - When work gets deferred ("later", "not now", "out of scope for this change"), suggest an entry for `ROADMAP.md`. Like any other file, only edit it when told to; remove items there once they're done.
+- **After implementing several tasks, review code quality and maintainability.** Once a batch of tasks is done, a separate subagent (not the one that wrote or verified the code) reviews the batch's changes as a whole. It looks for files and functions that have grown too large, duplicated logic, unclear module boundaries, AGENTS.md rule drift, and tests that are hard to follow. Its findings become follow-up tasks or `ROADMAP.md` suggestions.
