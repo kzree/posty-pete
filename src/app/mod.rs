@@ -1,3 +1,4 @@
+mod collection_view;
 mod commands;
 mod dirty;
 mod editor;
@@ -5,6 +6,7 @@ mod environments;
 mod events;
 mod focus;
 mod layout;
+mod library;
 mod menu_fallback;
 mod moves;
 mod navigation;
@@ -48,10 +50,10 @@ use crate::{
     command_palette::CommandPalette,
     history::History,
     request_editor::RequestEditor,
-    response_view::{ResponseView, ResponseViewEvent},
+    response_view::ResponseView,
     settings::{AppSettings, SettingsEvent},
-    settings_page::{SettingsPage, SettingsPageEvent},
-    shared_environments::{SharedEnvironments, SharedEnvironmentsEvent},
+    settings_page::SettingsPage,
+    shared_environments::SharedEnvironments,
     shared_environments_view::SharedEnvironmentsView,
     sidebar::{Sidebar, SidebarTab, history_panel::HistoryPanel, library_panel::LibraryPanel},
     status_bar::StatusBar,
@@ -150,6 +152,42 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut workspace = Self::build(window, cx);
+        workspace._subscriptions = [
+            workspace.subscribe_history(window, cx),
+            workspace.subscribe_collections(window, cx),
+            workspace.subscribe_shared_environments(window, cx),
+            Self::subscribe_settings(window, cx),
+            workspace.subscribe_library(window, cx),
+            workspace.subscribe_collection_view(window, cx),
+            workspace.subscribe_shared_environments_view(window, cx),
+            workspace.subscribe_history_panel(window, cx),
+            workspace.subscribe_settings_page(window, cx),
+            workspace.subscribe_editor(window, cx),
+            workspace.subscribe_layouts(window, cx),
+            workspace.subscribe_response_view(cx),
+            Self::subscribe_quit(cx),
+            Self::keep_focus(window, cx),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let handle = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            handle
+                .update(cx, |this, cx| this.should_close_window(window, cx))
+                .unwrap_or(true)
+        });
+        Self::load_navigation(window, cx);
+        workspace.sync_window_title(window, cx);
+        // Restoring a non-request route moves focus to the Workspace.
+        workspace
+            .request_editor
+            .update(cx, |editor, cx| editor.focus_url(window, cx));
+        workspace
+    }
+
+    fn build(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let request_editor = cx.new(|cx| RequestEditor::new(window, cx));
         let response_view = cx.new(|cx| ResponseView::new(window, cx));
         let left_panel = LeftPanelState::Open;
@@ -165,7 +203,7 @@ impl Workspace {
         let collections = cx.new(Collections::new);
         let shared_environments = cx.new(SharedEnvironments::new);
 
-        let mut workspace = Self {
+        Self {
             request_editor,
             response_view,
             status_bar,
@@ -207,46 +245,43 @@ impl Workspace {
             os_window_edited: false,
             focus_handle: cx.focus_handle(),
             _subscriptions: Vec::new(),
-        };
-        workspace._subscriptions = workspace.subscribe(window, cx);
-        workspace
-            ._subscriptions
-            .extend(Self::keep_focus(window, cx));
-        let handle = cx.weak_entity();
-        window.on_window_should_close(cx, move |window, cx| {
-            handle
-                .update(cx, |this, cx| this.should_close_window(window, cx))
-                .unwrap_or(true)
-        });
-        Self::load_navigation(window, cx);
-        workspace.sync_window_title(window, cx);
-        // Restoring a non-request route moves focus to the Workspace.
-        workspace
-            .request_editor
-            .update(cx, |editor, cx| editor.focus_url(window, cx));
-        workspace
+        }
     }
 
-    fn subscribe(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Subscription> {
+    fn subscribe_history(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Subscription> {
         vec![
             cx.subscribe_in(&self.history, window, |this, _, event, window, cx| {
                 this.on_history_event(event, window, cx)
             }),
+        ]
+    }
+
+    fn subscribe_collections(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Subscription> {
+        vec![
             cx.subscribe_in(&self.collections, window, |this, _, event, window, cx| {
                 this.on_collections_event(event, window, cx)
             }),
-            cx.subscribe_in(
-                &self.shared_environments,
-                window,
-                |this, _, event, window, cx| match event {
-                    SharedEnvironmentsEvent::Changed => {
-                        this.shared_environments_changed(window, cx)
-                    }
-                    SharedEnvironmentsEvent::Failed { title, error } => {
-                        show_error(title, error, window, cx)
-                    }
-                },
-            ),
+        ]
+    }
+
+    fn subscribe_shared_environments(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Subscription> {
+        vec![cx.subscribe_in(
+            &self.shared_environments,
+            window,
+            |this, _, event, window, cx| this.on_shared_environments_event(event, window, cx),
+        )]
+    }
+
+    fn subscribe_settings(window: &mut Window, cx: &mut Context<Self>) -> Vec<Subscription> {
+        vec![
             cx.subscribe_in(
                 &AppSettings::saver(cx),
                 window,
@@ -255,21 +290,47 @@ impl Workspace {
                 },
             ),
             cx.observe_global::<AppSettings>(Self::request_settings_changed),
+        ]
+    }
+
+    fn subscribe_library(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Subscription> {
+        vec![
             cx.subscribe_in(&self.library_panel, window, |this, _, event, window, cx| {
                 this.on_library_panel_event(event, window, cx)
             }),
-            cx.subscribe_in(
-                &self.collection_view,
-                window,
-                |this, _, event, window, cx| this.on_collection_view_event(event, window, cx),
-            ),
-            cx.subscribe_in(
-                &self.shared_environments_view,
-                window,
-                |this, _, event, window, cx| {
-                    this.on_shared_environments_view_event(event, window, cx)
-                },
-            ),
+        ]
+    }
+
+    fn subscribe_collection_view(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Subscription> {
+        vec![cx.subscribe_in(
+            &self.collection_view,
+            window,
+            |this, _, event, window, cx| this.on_collection_view_event(event, window, cx),
+        )]
+    }
+
+    fn subscribe_shared_environments_view(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Subscription> {
+        vec![cx.subscribe_in(
+            &self.shared_environments_view,
+            window,
+            |this, _, event, window, cx| this.on_shared_environments_view_event(event, window, cx),
+        )]
+    }
+
+    fn subscribe_history_panel(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Subscription> {
+        vec![
             cx.subscribe_in(&self.history_panel, window, |this, _, event, window, cx| {
                 this.on_history_panel_event(event, window, cx)
             }),
@@ -278,20 +339,31 @@ impl Workspace {
                 this.settings_page
                     .update(cx, |page, cx| page.set_history_empty(empty, cx));
             }),
-            cx.subscribe_in(
-                &self.settings_page,
-                window,
-                |this, _, event, window, cx| match event {
-                    SettingsPageEvent::ClearHistory => this
-                        .history_panel
-                        .update(cx, |panel, cx| panel.confirm_clear(window, cx)),
-                },
-            ),
-            cx.subscribe_in(
-                &self.request_editor,
-                window,
-                |this, _, event, window, cx| this.on_editor_event(event, window, cx),
-            ),
+        ]
+    }
+
+    fn subscribe_settings_page(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Subscription> {
+        vec![
+            cx.subscribe_in(&self.settings_page, window, |this, _, event, window, cx| {
+                this.on_settings_page_event(event, window, cx)
+            }),
+        ]
+    }
+
+    fn subscribe_editor(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Subscription> {
+        vec![cx.subscribe_in(
+            &self.request_editor,
+            window,
+            |this, _, event, window, cx| this.on_editor_event(event, window, cx),
+        )]
+    }
+
+    fn subscribe_layouts(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Subscription> {
+        vec![
             cx.subscribe(&self.main_layout, |this, _, _: &ResizablePanelEvent, cx| {
                 this.sidebar_resized(cx)
             }),
@@ -304,22 +376,28 @@ impl Workspace {
                 window,
                 |this, _, window, cx| this.apply_pending_split(window, cx),
             ),
-            cx.subscribe(&self.response_view, |this, _, event, _| match event {
-                ResponseViewEvent::Cleared => this.responses.remove(this.editor_content),
-            }),
-            cx.on_app_quit(|this, cx| {
-                this.save_navigation_now(cx);
-                // Best effort: gpui waits only briefly for quit handlers.
-                this.flush_pending_edits(cx);
-                let saved = futures::future::join(
-                    this.collections.read(cx).flushed(),
-                    this.shared_environments.read(cx).flushed(),
-                );
-                async move {
-                    saved.await;
-                }
-            }),
         ]
+    }
+
+    fn subscribe_response_view(&self, cx: &mut Context<Self>) -> Vec<Subscription> {
+        vec![cx.subscribe(&self.response_view, |this, _, event, _| {
+            this.on_response_view_event(event)
+        })]
+    }
+
+    fn subscribe_quit(cx: &mut Context<Self>) -> Vec<Subscription> {
+        vec![cx.on_app_quit(|this, cx| {
+            this.save_navigation_now(cx);
+            // Best effort: gpui waits only briefly for quit handlers.
+            this.flush_pending_edits(cx);
+            let saved = futures::future::join(
+                this.collections.read(cx).flushed(),
+                this.shared_environments.read(cx).flushed(),
+            );
+            async move {
+                saved.await;
+            }
+        })]
     }
 
     /// The Workspace shown in `window`, if any.
