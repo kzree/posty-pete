@@ -19,11 +19,14 @@ use gpui_component::{
 use uuid::Uuid;
 
 use crate::ui::auto_saved::SAVE_DELAY;
+use options::{DataFilePreview, OptionInputs};
 use step_details::StepDetails;
-use typed::{TypedEdit, TypedEdits};
+use typed::{TypedEdit, TypedEdits, api_options};
 
 mod fields;
+mod generate;
 mod header;
+mod options;
 mod request_picker;
 mod step_details;
 mod steps;
@@ -82,6 +85,11 @@ pub struct TestSuiteView {
     /// suites not listed use their collection's active environment.
     environment_choices: HashMap<Uuid, Option<Uuid>>,
     name: Entity<InputState>,
+    options: OptionInputs,
+    /// The preview of the draft's data file.
+    data_preview: Option<DataFilePreview>,
+    /// Why the file picker didn't open.
+    picker_error: Option<SharedString>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -95,6 +103,7 @@ impl TestSuiteView {
             InputEvent::PressEnter { .. } | InputEvent::Blur => this.finish_name(window, cx),
             InputEvent::Focus => {}
         });
+        let options = OptionInputs::new(window, cx);
         Self {
             id: None,
             loading: false,
@@ -109,6 +118,9 @@ impl TestSuiteView {
             active_environment: None,
             environment_choices: HashMap::new(),
             name,
+            options,
+            data_preview: None,
+            picker_error: None,
             _subscriptions: vec![name_sub],
         }
     }
@@ -121,6 +133,12 @@ impl TestSuiteView {
             self.emit_pending(cx);
         }
         let shown_name = self.draft.as_ref().filter(|_| same).map(|d| d.name.clone());
+        let shown_options = self
+            .draft
+            .as_deref()
+            .filter(|_| same)
+            .and_then(api_options)
+            .cloned();
         self.loading = matches!(shown, Shown::Loading);
         let stored = match shown {
             Shown::Suite(shown) => {
@@ -143,8 +161,11 @@ impl TestSuiteView {
         self.id = Some(id);
         if !same {
             self.selected_step = None;
+            self.picker_error = None;
         }
         self.sync_details(window, cx);
+        self.sync_option_inputs(shown_options, window, cx);
+        self.sync_data_preview(cx);
 
         let new_name = self.draft.as_ref().map(|d| d.name.clone());
         let replace_input = match &shown_name {
@@ -321,14 +342,22 @@ impl TestSuiteView {
 
     fn render_suite(&self, suite: &TestSuite, cx: &mut Context<Self>) -> impl IntoElement {
         let body = match &suite.kind {
-            SuiteKind::Api(api) => div()
-                .flex()
+            SuiteKind::Api(api) => v_flex()
                 .flex_1()
                 .min_h_0()
-                .child(self.render_steps(suite, cx))
-                .when(!api.steps.is_empty(), |this| {
-                    this.child(self.render_details(suite, cx))
-                })
+                .child(self.render_options(&api.options, cx))
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_h_0()
+                        .border_t_1()
+                        .border_color(cx.theme().border)
+                        .child(self.render_steps(suite, cx))
+                        .when(!api.steps.is_empty(), |this| {
+                            this.child(self.render_details(suite, cx))
+                        }),
+                )
                 .into_any_element(),
             SuiteKind::Load(load) => div()
                 .px_4()
@@ -381,6 +410,7 @@ fn endpoint_count(count: usize) -> SharedString {
 impl Render for TestSuiteView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_details(window, cx);
+        self.sync_data_preview(cx);
         match self.draft.clone() {
             Some(suite) => self.render_suite(&suite, cx).into_any_element(),
             None if self.loading => self

@@ -85,7 +85,7 @@ pub(super) fn context_menu(
         return menu;
     };
     let items = match row {
-        Row::Group { id, .. } => create_items(panel, id.collection_id()),
+        Row::Group { id, .. } => group_items(panel, id.collection_id()),
         Row::Suite { id, .. } => suite_items(panel, *id, delegate.load_state),
     };
     clear_right_click_on_dismiss(list, window, cx);
@@ -107,6 +107,21 @@ pub(super) fn create_items(
         })
         .collect()
 }
+
+/// A group's items: [`create_items`], and for a collection, generating a
+/// suite from its requests.
+fn group_items(panel: &WeakEntity<TestsPanel>, collection_id: Option<Uuid>) -> Vec<PopupMenuItem> {
+    let mut items = create_items(panel, collection_id);
+    if let Some(collection_id) = collection_id {
+        items.push(PopupMenuItem::separator());
+        items.push(update_item(GENERATE_LABEL, panel, move |panel, _, cx| {
+            panel.generate(collection_id, cx)
+        }));
+    }
+    items
+}
+
+pub(super) const GENERATE_LABEL: &str = "Generate API test suite";
 
 fn suite_items(
     panel: &WeakEntity<TestsPanel>,
@@ -135,6 +150,24 @@ mod tests {
         let panel = WeakEntity::new_invalid();
         assert_eq!(
             describe(&create_items(&panel, Some(Uuid::new_v4()))),
+            ["New API test suite", "New load test"]
+        );
+    }
+
+    #[test]
+    fn collection_groups_also_generate_a_suite() {
+        let panel = WeakEntity::new_invalid();
+        assert_eq!(
+            describe(&group_items(&panel, Some(Uuid::new_v4()))),
+            [
+                "New API test suite",
+                "New load test",
+                "---",
+                "Generate API test suite"
+            ]
+        );
+        assert_eq!(
+            describe(&group_items(&panel, None)),
             ["New API test suite", "New load test"]
         );
     }

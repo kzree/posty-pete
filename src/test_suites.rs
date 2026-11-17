@@ -11,7 +11,7 @@ use domain::{
         jobs::{self, SaveQueue},
         test_suite::TestSuiteStore,
     },
-    test_suite::{self, SuiteType, TestSuite},
+    test_suite::{self, Step, SuiteType, TestSuite},
 };
 
 use crate::{collections::LoadState, save_queue};
@@ -158,6 +158,13 @@ impl TestSuites {
         self.sort();
         self.changed(copy, cx);
         Some(copy)
+    }
+
+    /// Appends steps to an API suite; see [`test_suite::add_steps`].
+    pub fn add_steps(&mut self, id: Uuid, steps: Vec<Step>, cx: &mut Context<Self>) {
+        if test_suite::add_steps(&mut self.suites, id, steps) {
+            self.changed(id, cx);
+        }
     }
 
     /// Stores an edited copy of a suite in place of the one with its id.

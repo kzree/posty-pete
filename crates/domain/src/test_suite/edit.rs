@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use uuid::Uuid;
 
-use super::{Check, Extraction, LoadEndpoint, RequestRef, Step, SuiteKind, SuiteType, TestSuite};
+use super::{
+    ApiOptions, Check, Extraction, LoadEndpoint, RequestRef, Step, SuiteKind, SuiteType, TestSuite,
+};
 use crate::{collection::Collection, environment::unique_name};
 
 pub fn find(suites: &[Arc<TestSuite>], id: Uuid) -> Option<&TestSuite> {
@@ -112,6 +114,28 @@ pub fn detach_orphans(suites: &mut [Arc<TestSuite>], collections: &[Arc<Collecti
         }
     }
     detached
+}
+
+/// Sets an API suite's options, with `repeat` at least 1. Returns `false`,
+/// changing (and copying) nothing, if there's no such API suite or they're
+/// the same.
+pub fn set_options(suites: &mut [Arc<TestSuite>], suite_id: Uuid, options: ApiOptions) -> bool {
+    let options = ApiOptions {
+        repeat: options.repeat.max(1),
+        ..options
+    };
+    let differs = find(suites, suite_id).is_some_and(|suite| match &suite.kind {
+        SuiteKind::Api(api) => api.options != options,
+        SuiteKind::Load(_) => false,
+    });
+    differs
+        && modify(suites, suite_id, |suite| match &mut suite.kind {
+            SuiteKind::Api(api) => {
+                api.options = options;
+                true
+            }
+            SuiteKind::Load(_) => false,
+        })
 }
 
 /// Appends a step running `request`. Returns its id, or `None`, changing
@@ -367,7 +391,7 @@ fn move_from<T>(items: &[T], id_of: impl Fn(&T) -> Uuid, id: Uuid, to: usize) ->
     (to < items.len() && to != from).then_some(from)
 }
 
-fn steps(suites: &[Arc<TestSuite>], suite_id: Uuid) -> Option<&[Step]> {
+pub(super) fn steps(suites: &[Arc<TestSuite>], suite_id: Uuid) -> Option<&[Step]> {
     match &find(suites, suite_id)?.kind {
         SuiteKind::Api(api) => Some(&api.steps),
         SuiteKind::Load(_) => None,
@@ -431,7 +455,7 @@ fn endpoints(suites: &[Arc<TestSuite>], suite_id: Uuid) -> Option<&[LoadEndpoint
     }
 }
 
-fn modify_steps(
+pub(super) fn modify_steps(
     suites: &mut [Arc<TestSuite>],
     suite_id: Uuid,
     f: impl FnOnce(&mut Vec<Step>) -> bool,
@@ -503,6 +527,35 @@ mod tests {
             .map(|_| add_endpoint(&mut suites, id, request_ref()).unwrap())
             .collect();
         (suites, id, endpoints)
+    }
+
+    #[test]
+    fn set_options_changes_api_suites_only() {
+        let mut suites = Vec::new();
+        let api = create(&mut suites, SuiteType::Api, None);
+        let load = create(&mut suites, SuiteType::Load, None);
+        let options = ApiOptions {
+            repeat: 0,
+            delay_ms: 250,
+            data_file: Some("users.csv".into()),
+        };
+        assert!(set_options(&mut suites, api, options.clone()));
+        let SuiteKind::Api(stored) = &find(&suites, api).unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(
+            stored.options,
+            ApiOptions {
+                repeat: 1,
+                ..options.clone()
+            }
+        );
+
+        let before = suites.clone();
+        assert!(!set_options(&mut suites, api, options.clone()));
+        assert!(!set_options(&mut suites, load, options.clone()));
+        assert!(!set_options(&mut suites, Uuid::new_v4(), options));
+        assert!(suites.iter().zip(&before).all(|(a, b)| Arc::ptr_eq(a, b)));
     }
 
     #[test]

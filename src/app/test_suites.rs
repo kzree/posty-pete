@@ -1,4 +1,7 @@
-use domain::{recents::Recent, test_suite::SuiteType};
+use domain::{
+    recents::Recent,
+    test_suite::{self, SuiteType},
+};
 use gpui::{Context, Window};
 use uuid::Uuid;
 
@@ -55,6 +58,9 @@ impl Workspace {
                 suite_type,
                 collection_id,
             } => self.create_test_suite(*suite_type, *collection_id, window, cx),
+            TestsPanelEvent::Generate { collection_id } => {
+                self.generate_test_suite(*collection_id, window, cx)
+            }
             TestsPanelEvent::Open(id) => self.open_test_suite(*id, window, cx),
             TestsPanelEvent::Rename { id, name } => self
                 .test_suites
@@ -100,6 +106,33 @@ impl Workspace {
     ) {
         let id = self.test_suites.update(cx, |suites, cx| {
             suites.create(suite_type, collection_id, cx)
+        });
+        self.refresh_tests_panel(window, cx);
+        self.open_test_suite(id, window, cx);
+    }
+
+    /// Creates an API suite in the collection with a step for each of its
+    /// saved requests, and opens it.
+    fn generate_test_suite(
+        &mut self,
+        collection_id: Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let steps = self
+            .collections
+            .read(cx)
+            .all()
+            .iter()
+            .find(|c| c.id == collection_id)
+            .and_then(|collection| test_suite::generated_steps(collection, None));
+        let Some(steps) = steps else {
+            return;
+        };
+        let id = self.test_suites.update(cx, |suites, cx| {
+            let id = suites.create(SuiteType::Api, Some(collection_id), cx);
+            suites.add_steps(id, steps, cx);
+            id
         });
         self.refresh_tests_panel(window, cx);
         self.open_test_suite(id, window, cx);

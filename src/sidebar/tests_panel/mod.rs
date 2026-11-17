@@ -28,13 +28,18 @@ use crate::{
 };
 use delegate::TestsDelegate;
 use groups::{GroupId, Row, RowKey};
-use menu::{context_menu, create_items, new_label};
+use menu::{GENERATE_LABEL, context_menu, create_items, new_label};
 
 pub enum TestsPanelEvent {
     /// `collection_id` is `None` for a standalone suite.
     Create {
         suite_type: SuiteType,
         collection_id: Option<Uuid>,
+    },
+    /// A new API test suite in the collection, with a step for each of its
+    /// saved requests.
+    Generate {
+        collection_id: Uuid,
     },
     Open(Uuid),
     Rename {
@@ -137,6 +142,17 @@ impl TestsPanel {
         });
     }
 
+    /// Expands the collection's group, then asks for a suite generated from
+    /// its requests.
+    pub fn generate(&mut self, collection_id: Uuid, cx: &mut Context<Self>) {
+        self.list.update(cx, |list, cx| {
+            list.delegate_mut()
+                .expand(GroupId::Collection(collection_id));
+            cx.notify();
+        });
+        cx.emit(TestsPanelEvent::Generate { collection_id });
+    }
+
     /// Keeps the selected suite or group selected as rows come and go.
     fn update_rows(
         &mut self,
@@ -180,7 +196,7 @@ impl TestsPanel {
                 if collections.is_empty() {
                     return menu;
                 }
-                [SuiteType::Api, SuiteType::Load].into_iter().fold(
+                let menu = [SuiteType::Api, SuiteType::Load].into_iter().fold(
                     menu.separator(),
                     |menu, suite_type| {
                         let (panel, collections) = (panel.clone(), collections.clone());
@@ -200,6 +216,20 @@ impl TestsPanel {
                                 })
                             },
                         )
+                    },
+                );
+                let (panel, collections) = (panel.clone(), collections.clone());
+                menu.separator().submenu(
+                    format!("{GENERATE_LABEL} from"),
+                    window,
+                    cx,
+                    move |menu, _, _| {
+                        collections.iter().fold(menu, |menu, (id, name)| {
+                            let id = *id;
+                            menu.item(update_item(name.clone(), &panel, move |panel, _, cx| {
+                                panel.generate(id, cx)
+                            }))
+                        })
                     },
                 )
             });

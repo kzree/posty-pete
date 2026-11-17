@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use domain::test_suite::{self, Check, Extraction, Step, SuiteKind, TestSuite};
+use domain::test_suite::{self, ApiOptions, Check, Extraction, Step, SuiteKind, TestSuite};
 use uuid::Uuid;
 
 use super::fields::{same_check_shape, same_extraction_shape};
@@ -11,6 +11,8 @@ use super::fields::{same_check_shape, same_extraction_shape};
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum TypedEdit {
     Name(String),
+    Repeat(u32),
+    DelayMs(u32),
     Check {
         step_id: Uuid,
         index: usize,
@@ -26,7 +28,9 @@ pub(super) enum TypedEdit {
 impl TypedEdit {
     fn same_field(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Name(_), Self::Name(_)) => true,
+            (Self::Name(_), Self::Name(_))
+            | (Self::Repeat(_), Self::Repeat(_))
+            | (Self::DelayMs(_), Self::DelayMs(_)) => true,
             (
                 Self::Check { step_id, index, .. },
                 Self::Check {
@@ -57,6 +61,8 @@ impl TypedEdit {
             Self::Name(name) => {
                 test_suite::rename(suites, id, name.clone());
             }
+            Self::Repeat(repeat) => set_option(suites, id, |options| options.repeat = *repeat),
+            Self::DelayMs(ms) => set_option(suites, id, |options| options.delay_ms = *ms),
             Self::Check {
                 step_id,
                 index,
@@ -111,6 +117,20 @@ impl TypedEdits {
     }
 }
 
+fn set_option(suites: &mut [Arc<TestSuite>], id: Uuid, f: impl FnOnce(&mut ApiOptions)) {
+    if let Some(mut options) = suites.first().and_then(|s| api_options(s)).cloned() {
+        f(&mut options);
+        test_suite::set_options(suites, id, options);
+    }
+}
+
+pub(super) fn api_options(suite: &TestSuite) -> Option<&ApiOptions> {
+    match &suite.kind {
+        SuiteKind::Api(api) => Some(&api.options),
+        SuiteKind::Load(_) => None,
+    }
+}
+
 pub(super) fn step(suite: &TestSuite, step_id: Uuid) -> Option<&Step> {
     match &suite.kind {
         SuiteKind::Api(api) => api.steps.iter().find(|s| s.id == step_id),
@@ -152,6 +172,9 @@ mod tests {
         let mut typed = TypedEdits::default();
         typed.insert(TypedEdit::Name("Old".into()));
         typed.insert(TypedEdit::Name("Checkout".into()));
+        typed.insert(TypedEdit::Repeat(3));
+        typed.insert(TypedEdit::DelayMs(10));
+        typed.insert(TypedEdit::DelayMs(250));
         typed.insert(TypedEdit::Check {
             step_id,
             index: 1,
@@ -164,11 +187,23 @@ mod tests {
         });
         let mut changed = stored.clone();
         changed.collection_id = Some(Uuid::new_v4());
+        let SuiteKind::Api(api) = &mut changed.kind else {
+            unreachable!()
+        };
+        api.options.data_file = Some("users.csv".into());
 
         let merged = typed.apply(Arc::new(changed.clone()));
         let step = step(&merged, step_id).unwrap();
         assert_eq!(merged.name, "Checkout");
         assert_eq!(merged.collection_id, changed.collection_id);
+        assert_eq!(
+            api_options(&merged),
+            Some(&ApiOptions {
+                repeat: 3,
+                delay_ms: 250,
+                data_file: Some("users.csv".into()),
+            })
+        );
         assert_eq!(
             step.checks,
             [
