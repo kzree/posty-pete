@@ -18,6 +18,8 @@ use crate::{collections::LoadState, save_queue};
 
 pub enum TestSuitesEvent {
     Changed,
+    /// Sent with `Changed` when suites are deleted.
+    Deleted(Vec<Uuid>),
     /// Sent once, after the initial load finished or failed.
     Loaded,
     /// `title` says what didn't happen, e.g. "Couldn't save test suite".
@@ -204,6 +206,7 @@ impl TestSuites {
             return;
         }
         cx.emit(TestSuitesEvent::Changed);
+        cx.emit(TestSuitesEvent::Deleted(ids.to_vec()));
         cx.notify();
         for &id in ids {
             self.enqueue_delete(id, cx);
@@ -457,6 +460,35 @@ mod tests {
         let mut expected = vec![json_file(theirs.id), json_file(standalone.id)];
         expected.sort();
         assert_eq!(file_names(dir.path()), expected);
+    }
+
+    #[gpui::test]
+    fn deleting_suites_reports_their_ids(cx: &mut TestAppContext) {
+        let dir = TempDir::new();
+        let collection = Uuid::new_v4();
+        let (single, ours) = (suite("Single", None), suite("Ours", Some(collection)));
+        store(dir.path()).save(&single).unwrap();
+        store(dir.path()).save(&ours).unwrap();
+        let suites = open(dir.path(), cx);
+        cx.run_until_parked();
+        let deleted = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let sink = deleted.clone();
+        cx.update(|cx| {
+            cx.subscribe(&suites, move |_, event: &TestSuitesEvent, _| {
+                if let TestSuitesEvent::Deleted(ids) = event {
+                    sink.borrow_mut().push(ids.clone());
+                }
+            })
+            .detach()
+        });
+
+        suites.update(cx, |suites, cx| {
+            suites.delete(single.id, cx);
+            suites.delete(single.id, cx);
+            suites.delete_for_collection(collection, cx);
+        });
+
+        assert_eq!(*deleted.borrow(), [vec![single.id], vec![ours.id]]);
     }
 
     #[gpui::test]

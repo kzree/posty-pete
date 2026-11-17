@@ -3,6 +3,7 @@
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{ApiSuite, DataFileError, RunEvent, RunSummary, StepResult, StepState};
@@ -28,7 +29,7 @@ pub enum StepProgress {
     NotRun,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tally {
     pub passed: usize,
     /// Failed steps and steps with an error.
@@ -101,6 +102,11 @@ impl RunProgress {
 
     pub fn is_running(&self) -> bool {
         self.phase == RunPhase::Running
+    }
+
+    /// The steps the run started with, in order.
+    pub fn step_ids(&self) -> &[Uuid] {
+        &self.step_ids
     }
 
     /// How many times the steps run; 0 until the run has started.

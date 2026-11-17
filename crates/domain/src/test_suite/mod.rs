@@ -16,6 +16,7 @@ mod generate;
 mod progress;
 mod references;
 mod run;
+mod run_record;
 
 pub use check::{
     Check, CheckResult, JsonType, MAX_RESULT_CHARS, check_all, json_path_problem, json_value_text,
@@ -36,6 +37,11 @@ pub use run::{
     CheckOutcome, DELETED_REQUEST, EnvironmentOverride, ExtractedValue, PREVIEW_BODY_BYTES,
     ResponsePreview, RunContext, RunEvent, RunEvents, RunHandle, RunSummary, RunVariables,
     StepResult, StepState, spawn_api_run, spawn_single_step,
+};
+pub use run_record::{
+    ApiRunRecord, MAX_STORED_ITERATIONS, RunKind, RunOutcome, RunRecordSummary, StoredCheck,
+    StoredError, StoredExtraction, StoredStepResult, StoredStepState, TestRunListing,
+    TestRunRecord,
 };
 
 pub const NEW_API_SUITE_NAME: &str = "New API test suite";

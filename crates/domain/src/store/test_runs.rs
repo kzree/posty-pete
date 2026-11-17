@@ -1,0 +1,409 @@
+//! Test run history, in the history database's `test_runs` table.
+
+use chrono::{DateTime, Utc};
+use rusqlite::{Row, params, params_from_iter};
+use uuid::Uuid;
+
+use super::history::HistoryStore;
+use crate::test_suite::{
+    RunKind, RunOutcome, RunRecordSummary, Tally, TestRunListing, TestRunRecord,
+};
+
+/// A history database migration. `kind` leaves room for load runs, whose
+/// summary has its own format.
+pub(super) const CREATE_TABLE: &str = "
+    CREATE TABLE test_runs (
+        id          INTEGER PRIMARY KEY,
+        suite_id    TEXT NOT NULL,
+        kind        TEXT NOT NULL,
+        started_at  INTEGER NOT NULL,
+        finished_at INTEGER NOT NULL,
+        outcome     TEXT NOT NULL,
+        summary     TEXT NOT NULL
+    );
+    CREATE INDEX test_runs_suite ON test_runs(suite_id, started_at DESC);
+    CREATE INDEX test_runs_started_at ON test_runs(started_at);";
+
+/// SQLite's default limit on `?` parameters is far higher; this keeps
+/// statements small.
+const DELETE_CHUNK: usize = 500;
+
+impl HistoryStore {
+    pub fn insert_test_run(&self, record: &TestRunRecord) -> anyhow::Result<TestRunListing> {
+        let (summary, tally) = match &record.summary {
+            RunRecordSummary::Api(api) => (serde_json::to_string(api)?, Some(api.tally)),
+        };
+        let kind = record.summary.kind();
+        self.conn.execute(
+            "INSERT INTO test_runs (suite_id, kind, started_at, finished_at, outcome, summary)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                record.suite_id.to_string(),
+                kind.as_str(),
+                record.started_at.timestamp_millis(),
+                record.finished_at.timestamp_millis(),
+                record.outcome.as_str(),
+                summary,
+            ],
+        )?;
+        Ok(TestRunListing {
+            id: self.conn.last_insert_rowid(),
+            suite_id: record.suite_id,
+            kind,
+            started_at: record.started_at,
+            finished_at: record.finished_at,
+            outcome: record.outcome,
+            tally,
+        })
+    }
+
+    /// The suite's runs, newest first. Rows that can't be decoded are
+    /// skipped with a warning.
+    pub fn test_runs(&self, suite_id: Uuid) -> anyhow::Result<Vec<TestRunListing>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, suite_id, kind, started_at, finished_at, outcome,
+                    json_extract(summary, '$.tally')
+             FROM test_runs WHERE suite_id = ?1
+             ORDER BY started_at DESC, id DESC",
+        )?;
+        let rows = stmt.query_map([suite_id.to_string()], RawListing::read)?;
+        Ok(rows
+            .filter_map(|row| match row {
+                Ok(row) => row.into_listing(),
+                Err(e) => {
+                    tracing::warn!("skipping unreadable test run: {e}");
+                    None
+                }
+            })
+            .collect())
+    }
+
+    /// `None` if there's no run with this id, or it can't be decoded.
+    pub fn test_run(&self, id: i64) -> anyhow::Result<Option<TestRunRecord>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, suite_id, kind, started_at, finished_at, outcome, NULL, summary
+             FROM test_runs WHERE id = ?1",
+        )?;
+        let mut rows = stmt.query([id])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        let raw = RawListing::read(row)?;
+        let Some(listing) = raw.into_listing() else {
+            return Ok(None);
+        };
+        let summary = match listing.kind {
+            RunKind::Api => {
+                let summary: String = row.get(7)?;
+                RunRecordSummary::Api(serde_json::from_str(&summary)?)
+            }
+            RunKind::Load => {
+                tracing::warn!(id, "load test runs can't be read yet");
+                return Ok(None);
+            }
+        };
+        Ok(Some(TestRunRecord {
+            suite_id: listing.suite_id,
+            started_at: listing.started_at,
+            finished_at: listing.finished_at,
+            outcome: listing.outcome,
+            summary,
+        }))
+    }
+
+    /// Deletes the runs of these suites, for when they're deleted.
+    pub fn delete_test_runs(&self, suite_ids: &[Uuid]) -> anyhow::Result<usize> {
+        let mut deleted = 0;
+        for chunk in suite_ids.chunks(DELETE_CHUNK) {
+            let placeholders = vec!["?"; chunk.len()].join(", ");
+            deleted += self.conn.execute(
+                &format!("DELETE FROM test_runs WHERE suite_id IN ({placeholders})"),
+                params_from_iter(chunk.iter().map(Uuid::to_string)),
+            )?;
+        }
+        Ok(deleted)
+    }
+
+    pub fn clear_test_runs(&self) -> anyhow::Result<usize> {
+        Ok(self.conn.execute("DELETE FROM test_runs", [])?)
+    }
+
+    pub fn prune_test_runs(&self, cutoff: DateTime<Utc>) -> anyhow::Result<usize> {
+        Ok(self.conn.execute(
+            "DELETE FROM test_runs WHERE started_at < ?1",
+            [cutoff.timestamp_millis()],
+        )?)
+    }
+}
+
+/// The first six columns of a `test_runs` query, plus the tally's JSON.
+struct RawListing {
+    id: i64,
+    suite_id: String,
+    kind: String,
+    started_at: i64,
+    finished_at: i64,
+    outcome: String,
+    tally: Option<String>,
+}
+
+impl RawListing {
+    fn read(row: &Row) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get(0)?,
+            suite_id: row.get(1)?,
+            kind: row.get(2)?,
+            started_at: row.get(3)?,
+            finished_at: row.get(4)?,
+            outcome: row.get(5)?,
+            tally: row.get(6)?,
+        })
+    }
+
+    fn into_listing(self) -> Option<TestRunListing> {
+        let id = self.id;
+        let decoded = (|| {
+            Some(TestRunListing {
+                id,
+                suite_id: Uuid::parse_str(&self.suite_id).ok()?,
+                kind: RunKind::parse(&self.kind)?,
+                started_at: DateTime::from_timestamp_millis(self.started_at)?,
+                finished_at: DateTime::from_timestamp_millis(self.finished_at)?,
+                outcome: RunOutcome::parse(&self.outcome)?,
+                tally: self
+                    .tally
+                    .as_deref()
+                    .and_then(|json| serde_json::from_str::<Tally>(json).ok()),
+            })
+        })();
+        if decoded.is_none() {
+            tracing::warn!(id, "skipping undecodable test run");
+        }
+        decoded
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use chrono::TimeDelta;
+    use rusqlite::Connection;
+
+    use super::*;
+    use crate::{
+        history::{HistoryRecord, HistoryRequest, retention_cutoff},
+        request::Request,
+        store::test_support::TempDir,
+        test_suite::{ApiRunRecord, StoredStepResult, StoredStepState},
+    };
+
+    fn at(rfc3339: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(rfc3339).unwrap().to_utc()
+    }
+
+    fn run(suite_id: Uuid, started_at: DateTime<Utc>) -> TestRunRecord {
+        let step_id = Uuid::new_v4();
+        TestRunRecord {
+            suite_id,
+            started_at,
+            finished_at: started_at + TimeDelta::seconds(2),
+            outcome: RunOutcome::Failed,
+            summary: RunRecordSummary::Api(ApiRunRecord {
+                tally: Tally {
+                    passed: 1,
+                    failed: 1,
+                    skipped: 0,
+                },
+                duration_ms: 1_900,
+                step_ids: vec![step_id],
+                iterations: 2,
+                results: vec![vec![StoredStepResult {
+                    index: 0,
+                    step_id,
+                    name: "Login".into(),
+                    state: StoredStepState::Passed,
+                    elapsed_ms: 40,
+                    checks: Vec::new(),
+                    extracted: Vec::new(),
+                    error: None,
+                    status: Some(200),
+                }]],
+                data_file_error: None,
+            }),
+        }
+    }
+
+    fn started(store: &HistoryStore, suite_id: Uuid) -> Vec<DateTime<Utc>> {
+        store
+            .test_runs(suite_id)
+            .unwrap()
+            .into_iter()
+            .map(|run| run.started_at)
+            .collect()
+    }
+
+    #[test]
+    fn insert_and_read_back() {
+        let store = HistoryStore::open_in_memory().unwrap();
+        let suite = Uuid::new_v4();
+        let record = run(suite, at("2026-11-17T12:00:00Z"));
+        let inserted = store.insert_test_run(&record).unwrap();
+
+        let listed = store.test_runs(suite).unwrap();
+        assert_eq!(listed, vec![inserted.clone()]);
+        assert_eq!(listed[0].kind, RunKind::Api);
+        assert_eq!(listed[0].outcome, RunOutcome::Failed);
+        assert_eq!(listed[0].tally.unwrap().failed, 1);
+        assert_eq!(store.test_run(inserted.id).unwrap(), Some(record));
+        assert_eq!(store.test_run(inserted.id + 1).unwrap(), None);
+    }
+
+    #[test]
+    fn runs_are_listed_per_suite_newest_first() {
+        let store = HistoryStore::open_in_memory().unwrap();
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        let (early, late) = (at("2026-11-16T12:00:00Z"), at("2026-11-17T12:00:00Z"));
+        store.insert_test_run(&run(a, early)).unwrap();
+        store.insert_test_run(&run(a, late)).unwrap();
+        store.insert_test_run(&run(b, early)).unwrap();
+
+        assert_eq!(started(&store, a), vec![late, early]);
+        assert_eq!(started(&store, b), vec![early]);
+    }
+
+    #[test]
+    fn undecodable_runs_are_skipped() {
+        let store = HistoryStore::open_in_memory().unwrap();
+        let suite = Uuid::new_v4();
+        store
+            .insert_test_run(&run(suite, at("2026-11-17T12:00:00Z")))
+            .unwrap();
+        store
+            .conn
+            .execute(
+                "INSERT INTO test_runs (suite_id, kind, started_at, finished_at, outcome, summary)
+                 VALUES (?1, 'api', 0, 0, 'exploded', '{}')",
+                [suite.to_string()],
+            )
+            .unwrap();
+
+        assert_eq!(store.test_runs(suite).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn deleting_suites_deletes_only_their_runs() {
+        let store = HistoryStore::open_in_memory().unwrap();
+        let (a, b, keep) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let now = at("2026-11-17T12:00:00Z");
+        for suite in [a, a, b, keep] {
+            store.insert_test_run(&run(suite, now)).unwrap();
+        }
+
+        assert_eq!(store.delete_test_runs(&[a, b]).unwrap(), 3);
+        assert!(store.test_runs(a).unwrap().is_empty());
+        assert_eq!(store.test_runs(keep).unwrap().len(), 1);
+        assert_eq!(store.delete_test_runs(&[]).unwrap(), 0);
+    }
+
+    #[test]
+    fn prune_removes_runs_started_before_cutoff() {
+        let store = HistoryStore::open_in_memory().unwrap();
+        let suite = Uuid::new_v4();
+        let now = at("2026-11-17T12:00:00Z");
+        let keep = now - TimeDelta::days(13);
+        store.insert_test_run(&run(suite, keep)).unwrap();
+        store
+            .insert_test_run(&run(suite, now - TimeDelta::days(15)))
+            .unwrap();
+
+        assert_eq!(
+            store.prune_test_runs(retention_cutoff(&now, 14)).unwrap(),
+            1
+        );
+        assert_eq!(started(&store, suite), vec![keep]);
+    }
+
+    #[test]
+    fn prune_and_load_prunes_test_runs_too() {
+        let store = HistoryStore::open_in_memory().unwrap();
+        let suite = Uuid::new_v4();
+        let now = at("2026-11-17T12:00:00Z");
+        store
+            .insert_test_run(&run(suite, now - TimeDelta::days(15)))
+            .unwrap();
+
+        store.prune_and_load(retention_cutoff(&now, 14)).unwrap();
+        assert!(store.test_runs(suite).unwrap().is_empty());
+    }
+
+    #[test]
+    fn clearing_test_runs_keeps_history() {
+        let store = HistoryStore::open_in_memory().unwrap();
+        let now = at("2026-11-17T12:00:00Z");
+        store
+            .insert(&HistoryRecord {
+                sent_at: now,
+                request: HistoryRequest::capped(&Request::default()),
+                outcome: None,
+            })
+            .unwrap();
+        store.insert_test_run(&run(Uuid::new_v4(), now)).unwrap();
+
+        assert_eq!(store.clear_test_runs().unwrap(), 1);
+        assert_eq!(store.since(DateTime::UNIX_EPOCH).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_database_from_before_test_runs_gets_the_table() {
+        let dir = TempDir::new();
+        std::fs::create_dir_all(dir.path()).unwrap();
+        let path = dir.path().join("history.db");
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(
+            r#"CREATE TABLE history (
+                   id         INTEGER PRIMARY KEY,
+                   sent_at    INTEGER NOT NULL,
+                   method     TEXT NOT NULL,
+                   url        TEXT NOT NULL,
+                   status     INTEGER,
+                   elapsed_ms INTEGER,
+                   request    TEXT NOT NULL,
+                   omitted_body_size INTEGER
+               );
+               CREATE INDEX history_sent_at ON history(sent_at DESC);
+               INSERT INTO history (id, sent_at, method, url, status, elapsed_ms, request)
+               VALUES (7, 1762776000000, 'GET', 'https://a.test', 200, 5,
+                   '{"method": "Get", "url": "https://a.test", "params": [], "headers": [],
+                     "body": "None", "auth": "None"}');
+               PRAGMA user_version = 1;"#,
+        )
+        .unwrap();
+        drop(old);
+
+        let store = HistoryStore::open(&path).unwrap();
+        assert_eq!(store.since(DateTime::UNIX_EPOCH).unwrap().len(), 1);
+        assert!(store.get(7).unwrap().is_some());
+        let suite = Uuid::new_v4();
+        store
+            .insert_test_run(&run(suite, at("2026-11-17T12:00:00Z")))
+            .unwrap();
+        drop(store);
+
+        let store = HistoryStore::open(&path).unwrap();
+        let version: i64 = store
+            .conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 2);
+        assert_eq!(store.test_runs(suite).unwrap().len(), 1);
+        let elapsed = Duration::from_millis(5);
+        assert_eq!(
+            store.since(DateTime::UNIX_EPOCH).unwrap()[0]
+                .outcome
+                .unwrap()
+                .elapsed,
+            elapsed
+        );
+    }
+}

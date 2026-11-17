@@ -9,10 +9,13 @@ use crate::{
 };
 
 /// Run in order on databases whose `user_version` is below their position + 1.
-const MIGRATIONS: &[&str] = &["ALTER TABLE history ADD COLUMN omitted_body_size INTEGER;"];
+const MIGRATIONS: &[&str] = &[
+    "ALTER TABLE history ADD COLUMN omitted_body_size INTEGER;",
+    super::test_runs::CREATE_TABLE,
+];
 
 pub struct HistoryStore {
-    conn: Connection,
+    pub(super) conn: Connection,
 }
 
 impl HistoryStore {
@@ -132,11 +135,14 @@ impl HistoryStore {
         Ok(self.conn.execute("DELETE FROM history", [])?)
     }
 
-    /// Drops entries older than `cutoff` and loads the rest. A failed prune is
-    /// only logged.
+    /// Drops entries and test runs older than `cutoff` and loads the
+    /// remaining entries. A failed prune is only logged.
     pub fn prune_and_load(&self, cutoff: DateTime<Utc>) -> anyhow::Result<Vec<HistorySummary>> {
         if let Err(e) = self.prune(cutoff) {
             tracing::warn!("failed to prune history: {e:#}");
+        }
+        if let Err(e) = self.prune_test_runs(cutoff) {
+            tracing::warn!("failed to prune test runs: {e:#}");
         }
         self.since(cutoff)
     }

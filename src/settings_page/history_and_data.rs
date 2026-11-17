@@ -16,7 +16,7 @@ use gpui_component::{
 };
 
 use super::{Reveal, group, number_state, page, row};
-use crate::settings::AppSettings;
+use crate::{settings::AppSettings, ui::confirm_dialog::open_confirm_dialog};
 
 const SHOW_DATA_FOLDER: &str = if cfg!(target_os = "macos") {
     "Show in Finder"
@@ -55,6 +55,8 @@ fn stepped_days(text: &str, current: u32, action: StepAction) -> u32 {
 pub enum HistoryAndDataEvent {
     /// The user asked to clear history; the confirmation is still to come.
     ClearHistory,
+    /// The user confirmed clearing test runs.
+    ClearTestRuns,
 }
 
 pub struct HistoryAndDataPage {
@@ -137,6 +139,21 @@ impl HistoryAndDataPage {
         .detach();
     }
 
+    fn confirm_clear_test_runs(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let page = cx.weak_entity();
+        open_confirm_dialog(
+            "Clear test runs?",
+            "Every saved test suite run will be deleted. This can't be undone.",
+            "Clear",
+            move |_, cx| {
+                page.update(cx, |_, cx| cx.emit(HistoryAndDataEvent::ClearTestRuns))
+                    .ok();
+            },
+            window,
+            cx,
+        );
+    }
+
     fn render_history(&self, cx: &mut Context<Self>) -> impl IntoElement {
         group(SettingsGroup::History)
             .footer(
@@ -162,6 +179,18 @@ impl HistoryAndDataPage {
                             .disabled(self.history_empty)
                             .on_click(cx.listener(|_, _, _, cx| {
                                 cx.emit(HistoryAndDataEvent::ClearHistory)
+                            })),
+                    ),
+            )
+            .child(
+                row(&self.reveal, Setting::ClearTestRuns, cx)
+                    .description("Remove every saved test suite run.")
+                    .control(
+                        Button::new("clear-test-runs")
+                            .outline()
+                            .label("Clear…")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.confirm_clear_test_runs(window, cx)
                             })),
                     ),
             )

@@ -52,6 +52,8 @@ fn section_icon(section: SettingsSection) -> Icon {
 pub enum SettingsPageEvent {
     /// Clear history was clicked; the confirmation is still to come.
     ClearHistory,
+    /// Clearing test runs was confirmed.
+    ClearTestRuns,
 }
 
 /// The `/settings` page: a menu of sections and the selected one.
@@ -80,6 +82,7 @@ impl SettingsPage {
         let history_and_data = cx.new(|cx| HistoryAndDataPage::new(reveal.clone(), window, cx));
         let _history_and_data = cx.subscribe(&history_and_data, |_, _, event, cx| match event {
             HistoryAndDataEvent::ClearHistory => cx.emit(SettingsPageEvent::ClearHistory),
+            HistoryAndDataEvent::ClearTestRuns => cx.emit(SettingsPageEvent::ClearTestRuns),
         });
         Self {
             section: SettingsSection::default(),

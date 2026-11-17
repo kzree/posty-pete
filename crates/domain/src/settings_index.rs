@@ -240,6 +240,7 @@ pub enum Setting {
     UserAgent,
     HistoryRetention,
     ClearHistory,
+    ClearTestRuns,
     DataFolder,
     AiEnabled,
     AiProvider,
@@ -283,7 +284,7 @@ const fn info(
 
 impl Setting {
     /// The rows other than shortcuts, in page order.
-    pub const ROWS: [Self; 36] = [
+    pub const ROWS: [Self; 37] = [
         Self::RestoreSession,
         Self::CheckForUpdates,
         Self::ConfirmDiscard,
@@ -303,6 +304,7 @@ impl Setting {
         Self::UserAgent,
         Self::HistoryRetention,
         Self::ClearHistory,
+        Self::ClearTestRuns,
         Self::DataFolder,
         Self::AiEnabled,
         Self::AiProvider,
@@ -445,6 +447,12 @@ impl Setting {
                 G::History,
                 "Clear history",
                 &["delete", "remove", "erase"],
+            ),
+            Self::ClearTestRuns => info(
+                "history.clear-test-runs",
+                G::History,
+                "Clear test runs",
+                &["delete", "remove", "erase", "tests", "suites"],
             ),
             Self::DataFolder => info(
                 "history.data-folder",

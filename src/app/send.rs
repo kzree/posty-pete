@@ -223,8 +223,7 @@ impl Workspace {
                 view.set_response(result, body_text, window, cx)
             });
         }
-        self.history
-            .update(cx, |history, cx| history.record(record, cx));
+        self.history.update(cx, |history, _| history.record(record));
     }
 
     /// `pending` is the source of truth; this mirrors it in the UI.

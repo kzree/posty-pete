@@ -43,6 +43,9 @@ impl Workspace {
             HistoryEvent::Deleted(id) => self.remove_history_entry(*id, window, cx),
             HistoryEvent::Cleared => self.clear_history_entries(window, cx),
             HistoryEvent::Pruned { cutoff } => self.prune_history_entries(*cutoff, window, cx),
+            HistoryEvent::TestRunsCleared => {
+                window.push_notification(Notification::success("Test runs cleared"), cx)
+            }
             HistoryEvent::Failed { title, error } => show_error(title, error, window, cx),
         }
     }
@@ -286,6 +289,9 @@ impl Workspace {
     ) {
         match event {
             SettingsPageEvent::ClearHistory => self.confirm_clear_history(window, cx),
+            SettingsPageEvent::ClearTestRuns => self
+                .history
+                .update(cx, |history, cx| history.clear_test_runs(cx)),
         }
     }
 

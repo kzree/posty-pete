@@ -1,16 +1,18 @@
-use std::{mem, time::Duration};
+use std::{mem, sync::Arc, time::Duration};
 
 use anyhow::{Context as _, anyhow};
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use domain::{
     history::{self, HistoryRecord, HistoryRequest, HistorySummary, OpenMode},
     store::{self, history::HistoryStore},
+    test_suite::{RunProgress, TestRunRecord},
 };
 use futures::{
     StreamExt,
     channel::{mpsc, oneshot},
 };
 use gpui::{App, AppContext, Context, EventEmitter, Subscription, Task};
+use uuid::Uuid;
 
 use crate::settings::AppSettings;
 
@@ -35,6 +37,7 @@ pub enum HistoryEvent {
     Pruned {
         cutoff: DateTime<Utc>,
     },
+    TestRunsCleared,
     /// `title` says what didn't happen, e.g. "Couldn't clear history".
     Failed {
         title: &'static str,
@@ -43,7 +46,7 @@ pub enum HistoryEvent {
 }
 
 /// Owns the history database: opens it off the UI thread, prunes and loads it,
-/// and saves sent requests.
+/// and saves sent requests and finished test runs.
 ///
 /// Database jobs run one at a time, in the order they were requested, and each
 /// job's event is emitted before the next starts. So events always match the
@@ -60,9 +63,9 @@ pub struct History {
 type Job = Box<dyn FnOnce(&HistoryStore) -> Option<HistoryEvent> + Send>;
 
 enum State {
-    /// Records that arrive before the database is open are saved once it is.
+    /// Saves requested before the database is open run once it is.
     Opening {
-        queued: Vec<HistoryRecord>,
+        queued: Vec<Job>,
     },
     Ready(mpsc::UnboundedSender<Job>),
     Unavailable,
@@ -121,6 +124,9 @@ impl History {
         self.today = now.date_naive();
         let cutoff = history::retention_cutoff(&now, retention_days(cx));
         self.enqueue(Box::new(move |store| {
+            if let Err(e) = store.prune_test_runs(cutoff) {
+                tracing::warn!("failed to prune test runs: {e:#}");
+            }
             let removed = store.prune(cutoff).unwrap_or_else(|e| {
                 tracing::warn!("failed to prune history: {e:#}");
                 0
@@ -187,22 +193,86 @@ impl History {
     }
 
     /// Records sent while the database opens are saved once it's ready.
-    pub fn record(&mut self, record: HistoryRecord, cx: &mut Context<Self>) {
+    pub fn record(&mut self, record: HistoryRecord) {
+        self.save(
+            move |store| store.insert(&record),
+            |result| match result {
+                Ok(summary) => HistoryEvent::Recorded(summary),
+                Err(error) => HistoryEvent::Failed {
+                    title: "Couldn't save request to history",
+                    error,
+                },
+            },
+        );
+    }
+
+    /// Saves a finished API run; the record is built off the UI thread.
+    /// Does nothing for a run that's still going.
+    pub fn record_api_run(
+        &mut self,
+        suite_id: Uuid,
+        started_at: DateTime<Utc>,
+        progress: Arc<RunProgress>,
+    ) {
+        let finished_at = Utc::now();
+        let job: Job = Box::new(move |store| {
+            let record = TestRunRecord::api(suite_id, started_at, finished_at, &progress)?;
+            let error = store.insert_test_run(&record).err()?;
+            Some(HistoryEvent::Failed {
+                title: "Couldn't save the test run",
+                error,
+            })
+        });
+        self.queue_save(job);
+    }
+
+    /// Deletes the runs of deleted suites. Rows left behind when the
+    /// database is unavailable are pruned with history.
+    pub fn delete_test_runs(&mut self, suite_ids: Vec<Uuid>) {
+        self.save(
+            move |store| store.delete_test_runs(&suite_ids),
+            |result| match result {
+                Ok(_) => None,
+                Err(error) => Some(HistoryEvent::Failed {
+                    title: "Couldn't delete the suite's test runs",
+                    error,
+                }),
+            },
+        );
+    }
+
+    pub fn clear_test_runs(&mut self, cx: &mut Context<Self>) {
+        self.run(
+            cx,
+            |store| store.clear_test_runs(),
+            |result| match result {
+                Ok(_) => HistoryEvent::TestRunsCleared,
+                Err(error) => HistoryEvent::Failed {
+                    title: "Couldn't clear test runs",
+                    error,
+                },
+            },
+        );
+    }
+
+    /// Like [`Self::run`], but waits for the database to open and does
+    /// nothing if it couldn't be.
+    fn save<T: 'static, E: Into<Option<HistoryEvent>>>(
+        &mut self,
+        work: impl FnOnce(&HistoryStore) -> anyhow::Result<T> + Send + 'static,
+        to_event: impl FnOnce(anyhow::Result<T>) -> E + Send + 'static,
+    ) {
+        self.queue_save(Box::new(move |store| to_event(work(store)).into()));
+    }
+
+    fn queue_save(&mut self, job: Job) {
         match &mut self.state {
-            State::Opening { queued } => queued.push(record),
+            State::Opening { queued } => queued.push(job),
             // Already reported once when opening failed.
             State::Unavailable => {}
-            State::Ready(_) => self.run(
-                cx,
-                move |store| store.insert(&record),
-                |result| match result {
-                    Ok(summary) => HistoryEvent::Recorded(summary),
-                    Err(error) => HistoryEvent::Failed {
-                        title: "Couldn't save request to history",
-                        error,
-                    },
-                },
-            ),
+            State::Ready(_) => {
+                self.enqueue(job);
+            }
         }
     }
 
@@ -273,8 +343,8 @@ impl History {
                     entries,
                     load_failed,
                 });
-                for record in queued {
-                    self.record(record, cx);
+                for job in queued {
+                    self.enqueue(job);
                 }
             }
             Err(error) => {

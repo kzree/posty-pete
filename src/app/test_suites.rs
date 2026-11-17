@@ -26,6 +26,11 @@ impl Workspace {
                 self.test_suites_changed(window, cx);
                 self.detach_orphan_suites(cx);
             }
+            TestSuitesEvent::Deleted(ids) => {
+                let ids = ids.clone();
+                self.history
+                    .update(cx, |history, _| history.delete_test_runs(ids));
+            }
             TestSuitesEvent::Failed { title, error } => show_error(title, error, window, cx),
         }
     }

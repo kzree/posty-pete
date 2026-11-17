@@ -1,5 +1,6 @@
 use std::{collections::HashMap, sync::Arc};
 
+use chrono::{DateTime, Utc};
 use domain::test_suite::{RunContext, RunEvent, RunHandle, RunProgress, SuiteKind, spawn_api_run};
 use futures::StreamExt as _;
 use gpui::{Context, Task, Window};
@@ -13,6 +14,7 @@ mod single_steps;
 /// A suite's current or last run.
 struct TestRun {
     progress: Arc<RunProgress>,
+    started_at: DateTime<Utc>,
     /// Set while running; dropping it stops the run.
     handle: Option<RunHandle>,
     /// Hands the run's events to the Workspace until the last one.
@@ -89,6 +91,7 @@ impl Workspace {
             id,
             TestRun {
                 progress,
+                started_at: Utc::now(),
                 handle: Some(handle),
                 _events: task,
                 generation,
@@ -145,6 +148,10 @@ impl Workspace {
         let ended = !run.progress.is_running();
         if ended {
             run.handle = None;
+            let (started_at, progress) = (run.started_at, run.progress.clone());
+            self.history.update(cx, |history, _| {
+                history.record_api_run(suite_id, started_at, progress)
+            });
         }
         if self.test_suite_view.read(cx).id() == Some(suite_id) {
             self.sync_test_run(cx);
