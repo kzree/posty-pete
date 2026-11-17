@@ -39,6 +39,11 @@ Functionality that's planned but not built yet. Add items here when they come up
 - [ ] **Export a collection as OpenAPI.**
 - [ ] **Import Postman collections.**
 
+## Tests
+
+- [ ] **Test scripts.** Postman-style scripts (`pm.test`, `pm.expect`) for API test steps, alongside the declarative checks. Needs an embedded JS engine (a new dependency).
+- [ ] **Load test live chart.** A response-time chart over time (average and p99) on the load test run page, where spikes are visible.
+
 ## App
 
 - [ ] **In-window menu bar on Windows/Linux.** The native menu bar (`src/menus.rs`) only shows on macOS.
