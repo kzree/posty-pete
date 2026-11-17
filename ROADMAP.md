@@ -42,6 +42,7 @@ Functionality that's planned but not built yet. Add items here when they come up
 ## Tests
 
 - [ ] **Test scripts.** Postman-style scripts (`pm.test`, `pm.expect`) for API test steps, alongside the declarative checks. Needs an embedded JS engine (a new dependency).
+- [ ] **Inline test steps.** Let an API test step hold its own request instead of referencing a saved one, edited with the request editor inside the suite.
 - [ ] **Load test live chart.** A response-time chart over time (average and p99) on the load test run page, where spikes are visible.
 
 ## App
