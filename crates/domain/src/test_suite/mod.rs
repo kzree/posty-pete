@@ -8,9 +8,11 @@ use uuid::Uuid;
 
 use crate::collection::{Collection, SavedRequest};
 
+mod check;
 mod edit;
 mod references;
 
+pub use check::{Check, CheckResult, JsonType, MAX_RESULT_CHARS, check_all};
 pub use edit::{
     add_endpoint, add_step, create, delete, delete_for_collection, detach_orphans, duplicate, find,
     modify, move_endpoint, move_step, remove_endpoint, remove_step, rename,
@@ -20,7 +22,7 @@ pub use references::{BrokenReference, ReferenceProblem, references};
 pub const NEW_API_SUITE_NAME: &str = "New API test suite";
 pub const NEW_LOAD_TEST_NAME: &str = "New load test";
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TestSuite {
     pub id: Uuid,
     pub name: String,
@@ -30,7 +32,7 @@ pub struct TestSuite {
     pub kind: SuiteKind,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum SuiteKind {
     Api(ApiSuite),
@@ -44,7 +46,7 @@ pub enum SuiteType {
     Load,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ApiSuite {
     #[serde(default)]
     pub steps: Vec<Step>,
@@ -52,7 +54,7 @@ pub struct ApiSuite {
     pub options: ApiOptions,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Step {
     pub id: Uuid,
     /// `None` shows the request's name.
@@ -84,10 +86,6 @@ pub struct ApiOptions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data_file: Option<PathBuf>,
 }
-
-/// Filled in by task 133.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Check {}
 
 /// Filled in by task 134.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -296,6 +294,44 @@ mod tests {
             }),
         );
         assert_eq!(round_trip(&suite), suite);
+    }
+
+    #[test]
+    fn checks_in_a_suite_round_trip() {
+        let mut step = Step::new(request_ref());
+        step.checks = vec![
+            Check::StatusClass {
+                class: crate::response::StatusClass::Success,
+            },
+            Check::HeaderContains {
+                name: "Content-Type".into(),
+                value: "json".into(),
+            },
+            Check::JsonEquals {
+                path: "$.data.id".into(),
+                value: json!(42),
+            },
+            Check::Unknown(json!({"type": "added_later", "x": 1})),
+        ];
+        let suite = TestSuite::new(
+            "Checks",
+            None,
+            SuiteKind::Api(ApiSuite {
+                steps: vec![step],
+                ..ApiSuite::default()
+            }),
+        );
+        assert_eq!(round_trip(&suite), suite);
+        let value = serde_json::to_value(&suite).unwrap();
+        assert_eq!(
+            value["kind"]["steps"][0]["checks"],
+            json!([
+                {"type": "status_class", "class": "2xx"},
+                {"type": "header_contains", "name": "Content-Type", "value": "json"},
+                {"type": "json_equals", "path": "$.data.id", "value": 42},
+                {"type": "added_later", "x": 1},
+            ])
+        );
     }
 
     #[test]

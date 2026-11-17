@@ -108,21 +108,17 @@ mod tests {
         store.save(&valid).unwrap();
         let corrupt = dir.path().join(format!("{}.json", Uuid::new_v4()));
         fs::write(&corrupt, "{ not json").unwrap();
-        let unknown_check = dir.path().join(format!("{}.json", Uuid::new_v4()));
+        let unknown_kind = dir.path().join(format!("{}.json", Uuid::new_v4()));
         let json = serde_json::json!({
             "id": Uuid::new_v4(),
             "name": "From a newer version",
-            "kind": {"type": "api", "steps": [{
-                "id": Uuid::new_v4(),
-                "request": request_ref(),
-                "checks": [{"Status": 200}],
-            }]},
+            "kind": {"type": "chaos"},
         });
-        fs::write(&unknown_check, json.to_string()).unwrap();
+        fs::write(&unknown_kind, json.to_string()).unwrap();
 
         assert_eq!(store.load_all().unwrap(), [valid]);
         assert!(corrupt.exists());
-        assert!(unknown_check.exists());
+        assert!(unknown_kind.exists());
     }
 
     #[test]

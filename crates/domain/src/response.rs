@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use encoding_rs::{Encoding, UTF_8};
 use mime::Mime;
+use serde::{Deserialize, Serialize};
 
 use super::body_format::BodyFormat;
 
@@ -18,12 +19,17 @@ pub struct Response {
     text: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StatusClass {
+    #[serde(rename = "1xx")]
     Informational,
+    #[serde(rename = "2xx")]
     Success,
+    #[serde(rename = "3xx")]
     Redirect,
+    #[serde(rename = "4xx")]
     ClientError,
+    #[serde(rename = "5xx")]
     ServerError,
 }
 
@@ -59,6 +65,11 @@ impl Response {
         response.text = decode_body(body, response.content_type());
         response.binary = response.text.is_none();
         response
+    }
+
+    /// `None` for a binary body, or once `take_display_body` has moved it out.
+    pub fn text(&self) -> Option<&str> {
+        self.text.as_deref()
     }
 
     /// Binary or undecodable bodies are shown as a placeholder, not as text.
