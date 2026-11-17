@@ -287,13 +287,13 @@ impl Check {
 }
 
 /// The response body, with its JSON parsed on first use.
-struct Body<'a> {
+pub(super) struct Body<'a> {
     response: &'a Response,
     json: OnceCell<Option<Value>>,
 }
 
 impl<'a> Body<'a> {
-    fn new(response: &'a Response) -> Self {
+    pub(super) fn new(response: &'a Response) -> Self {
         Self {
             response,
             json: OnceCell::new(),
@@ -317,19 +317,34 @@ impl<'a> Body<'a> {
     }
 }
 
+/// The values `path` matches in the JSON body.
+pub(super) fn json_query<'b>(body: &'b Body, path: &str) -> Result<Vec<&'b Value>, String> {
+    let path = JsonPath::parse(path.trim()).map_err(|err| format!("Invalid JSON path: {err}"))?;
+    Ok(path.query(body.json()?).all())
+}
+
 fn json_check(
     body: &Body,
     path: &str,
     expected: String,
     check: impl FnOnce(&[&Value]) -> CheckResult,
 ) -> CheckResult {
-    let path = match JsonPath::parse(path.trim()) {
-        Ok(path) => path,
-        Err(err) => return fail(expected, format!("Invalid JSON path: {err}")),
-    };
-    match body.json() {
-        Ok(json) => check(&path.query(json).all()),
+    match json_query(body, path) {
+        Ok(nodes) => check(&nodes),
         Err(problem) => fail(expected, problem),
+    }
+}
+
+/// The only match; zero or several matches are an error.
+pub(super) fn single_match<'v>(nodes: &[&'v Value]) -> Result<&'v Value, String> {
+    match nodes {
+        [node] => Ok(node),
+        [] => Err("no match".into()),
+        _ => Err(format!(
+            "{} matches: {}",
+            nodes.len(),
+            describe_nodes(nodes)
+        )),
     }
 }
 
@@ -339,13 +354,9 @@ fn single(
     expected: String,
     check: impl FnOnce(&Value, String) -> CheckResult,
 ) -> CheckResult {
-    match nodes {
-        [node] => check(node, expected),
-        [] => fail(expected, "no match".into()),
-        _ => fail(
-            expected,
-            format!("{} matches: {}", nodes.len(), describe_nodes(nodes)),
-        ),
+    match single_match(nodes) {
+        Ok(node) => check(node, expected),
+        Err(problem) => fail(expected, problem),
     }
 }
 
@@ -438,7 +449,7 @@ fn class_name(class: StatusClass) -> String {
     format!("{}xx", class_digit(class))
 }
 
-fn header_values<'a>(response: &'a Response, name: &str) -> Vec<&'a str> {
+pub(super) fn header_values<'a>(response: &'a Response, name: &str) -> Vec<&'a str> {
     let name = name.trim();
     response
         .headers
@@ -478,7 +489,7 @@ fn excerpt(body: &str, at: usize) -> String {
     cap(&format!("{prefix}{}", cap(&body[start..])))
 }
 
-fn unknown_type(value: &Value) -> String {
+pub(super) fn unknown_type(value: &Value) -> String {
     value
         .get("type")
         .and_then(Value::as_str)
@@ -486,7 +497,7 @@ fn unknown_type(value: &Value) -> String {
         .to_owned()
 }
 
-fn cap(text: &str) -> String {
+pub(super) fn cap(text: &str) -> String {
     match text.char_indices().nth(MAX_RESULT_CHARS) {
         Some((end, _)) => format!("{}…", &text[..end]),
         None => text.to_owned(),

@@ -10,6 +10,7 @@ use crate::collection::{Collection, SavedRequest};
 
 mod check;
 mod edit;
+mod extraction;
 mod references;
 
 pub use check::{Check, CheckResult, JsonType, MAX_RESULT_CHARS, check_all};
@@ -17,6 +18,7 @@ pub use edit::{
     add_endpoint, add_step, create, delete, delete_for_collection, detach_orphans, duplicate, find,
     modify, move_endpoint, move_step, remove_endpoint, remove_step, rename,
 };
+pub use extraction::{ExtractSource, Extraction, extract_all};
 pub use references::{BrokenReference, ReferenceProblem, references};
 
 pub const NEW_API_SUITE_NAME: &str = "New API test suite";
@@ -86,10 +88,6 @@ pub struct ApiOptions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data_file: Option<PathBuf>,
 }
-
-/// Filled in by task 134.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Extraction {}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoadTest {
@@ -281,6 +279,16 @@ mod tests {
         let mut step = Step::new(request_ref());
         step.name = Some("Log in".into());
         step.enabled = false;
+        step.extract = vec![
+            Extraction::new(
+                "token",
+                ExtractSource::JsonPath {
+                    path: "$.token".into(),
+                },
+            ),
+            Extraction::new("code", ExtractSource::Status),
+            Extraction::new("later", ExtractSource::Unknown(json!({"type": "cookie"}))),
+        ];
         let suite = TestSuite::new(
             "Smoke",
             Some(Uuid::new_v4()),

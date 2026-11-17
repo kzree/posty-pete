@@ -26,6 +26,14 @@ pub fn references(text: &str) -> impl Iterator<Item = Reference<'_>> {
     })
 }
 
+/// Whether `{{name}}` is a reference to exactly `name`: not blank, no
+/// surrounding whitespace, no braces or line breaks.
+pub fn is_valid_name(name: &str) -> bool {
+    let text = format!("{{{{{name}}}}}");
+    let mut found = references(&text);
+    matches!(found.next(), Some(r) if r.range == (0..text.len()) && r.name == name)
+}
+
 fn next_reference(text: &str, mut from: usize) -> Option<Reference<'_>> {
     loop {
         let start = from + text[from..].find("{{")?;
@@ -395,6 +403,18 @@ mod tests {
         assert_eq!(names("{{ {{x}}"), ["x"]);
         assert_eq!(names("{{{x}}}"), ["x"]);
         assert_eq!(names("}}{{x}}"), ["x"]);
+    }
+
+    #[test]
+    fn valid_names() {
+        for name in ["token", "user id", "naïve", "a.b-c", "😀"] {
+            assert!(is_valid_name(name), "{name:?}");
+        }
+        for name in [
+            "", " ", " token", "token ", "a{b", "a}b", "{a", "a}", "a\nb", "a\rb",
+        ] {
+            assert!(!is_valid_name(name), "{name:?}");
+        }
     }
 
     #[test]
