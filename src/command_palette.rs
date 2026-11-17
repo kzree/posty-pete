@@ -14,9 +14,13 @@ use gpui_kit_assets::IconName as LucideIcon;
 use domain::{
     command::Command,
     palette::{self, Entry, Group, Scope, Section, Target},
+    test_suite::SuiteType,
 };
 
-use crate::{actions, ui::method_label::method_label};
+use crate::{
+    actions,
+    ui::{method_label::method_label, suite_icon::suite_icon},
+};
 
 pub enum CommandPaletteEvent {
     Open(Target),
@@ -295,10 +299,11 @@ fn leading(entry: &Entry, cx: &App) -> gpui::Div {
     if let Some(method) = entry.method {
         return method_label(method, cx);
     }
-    let icon = match entry.target.group() {
-        Group::Environments => Icon::new(LucideIcon::Layers),
-        Group::Commands => Icon::new(IconName::ChevronRight),
-        Group::Settings => Icon::new(IconName::Settings),
+    let icon = match (entry.target.group(), entry.suite_type) {
+        (_, Some(suite_type)) => suite_icon(suite_type),
+        (Group::Environments, _) => Icon::new(LucideIcon::Layers),
+        (Group::Commands, _) => Icon::new(IconName::ChevronRight),
+        (Group::Settings, _) => Icon::new(IconName::Settings),
         _ => Icon::new(IconName::Folder),
     };
     div()
@@ -319,6 +324,10 @@ fn accessibility_label(entry: &Entry) -> String {
         Target::SharedEnvironment(_) | Target::CollectionEnvironment { .. } => {
             format!("{path}, environment")
         }
+        Target::TestSuite(_) => match entry.suite_type {
+            Some(SuiteType::Load) => format!("{path}, load test"),
+            _ => format!("{path}, API test suite"),
+        },
         Target::History(_) => match entry.method {
             Some(method) => format!("{} {path}, sent {}", method.as_str(), entry.location),
             None => format!("{path}, sent {}", entry.location),

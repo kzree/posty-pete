@@ -8,13 +8,13 @@ use gpui::{
     App, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div, px,
 };
 use gpui_component::{
-    ActiveTheme, Icon, IndexPath, Sizable, StyledExt, h_flex,
+    ActiveTheme, IndexPath, Sizable, StyledExt, h_flex,
     list::{ListDelegate, ListItem, ListState},
 };
 use uuid::Uuid;
 
 use super::groups::{GroupId, Row, RowKey, group, rows};
-use crate::{collections::LoadState, sidebar::chevron};
+use crate::{collections::LoadState, sidebar::chevron, ui::suite_icon::suite_icon};
 
 pub(super) struct TestsDelegate {
     suites: Vec<Arc<TestSuite>>,
@@ -76,6 +76,17 @@ impl TestsDelegate {
             self.collapsed.insert(id);
         }
         self.rebuild_rows();
+    }
+
+    /// The group suite `id` is listed in.
+    pub(super) fn group_of(&self, id: Uuid) -> Option<GroupId> {
+        let suite = self.suites.iter().find(|suite| suite.id == id)?;
+        let collection = suite.collection_id.filter(|id| {
+            self.collections
+                .iter()
+                .any(|collection| collection.id == *id)
+        });
+        Some(collection.map_or(GroupId::Standalone, GroupId::Collection))
     }
 
     pub(super) fn expand(&mut self, id: GroupId) {
@@ -146,14 +157,6 @@ fn row_item(id: impl Into<ElementId>) -> ListItem {
     ListItem::new(id).h(px(ROW_HEIGHT)).text_xs()
 }
 
-pub(super) fn type_icon(suite_type: SuiteType) -> Icon {
-    use gpui_kit_assets::IconName as LucideIcon;
-    match suite_type {
-        SuiteType::Api => Icon::new(LucideIcon::ListChecks),
-        SuiteType::Load => Icon::new(LucideIcon::Gauge),
-    }
-}
-
 fn type_label(suite_type: SuiteType) -> &'static str {
     match suite_type {
         SuiteType::Api => "API test suite",
@@ -199,7 +202,7 @@ fn render_suite(id: Uuid, name: SharedString, suite_type: SuiteType, cx: &App) -
                 .gap_1p5()
                 .pl(px(INDENT))
                 .child(
-                    type_icon(suite_type)
+                    suite_icon(suite_type)
                         .xsmall()
                         .text_color(cx.theme().muted_foreground),
                 )

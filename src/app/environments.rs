@@ -203,7 +203,9 @@ impl Workspace {
             AppRoute::Request => MenuScope::Draft,
             AppRoute::SavedRequest { collection_id, .. } => MenuScope::Collection(collection_id),
             AppRoute::Collection(id) => MenuScope::Collection(id),
-            AppRoute::Settings | AppRoute::SharedEnvironments => return None,
+            AppRoute::Settings | AppRoute::SharedEnvironments | AppRoute::TestSuite(_) => {
+                return None;
+            }
         };
         let menu = self.environment_menu(scope, cx)?;
         Some(EnvironmentPicker::new(

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use domain::collection::Collection;
+use domain::{collection::Collection, test_suite::TestSuite};
 use gpui::{App, Context, Div, ParentElement, SharedString, Styled, Window, div};
 use gpui_component::{resizable_panel, v_resizable};
 use gpui_router::{Route, Routes, use_navigate};
@@ -10,7 +10,7 @@ use super::{
     EditorContent, Workspace,
     navigation::{Direction, NavHistory},
 };
-use crate::window_title_bar::WindowTitle;
+use crate::{collections::LoadState, window_title_bar::WindowTitle};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AppRoute {
@@ -23,6 +23,7 @@ pub(super) enum AppRoute {
     Settings,
     Collection(Uuid),
     SharedEnvironments,
+    TestSuite(Uuid),
 }
 
 impl AppRoute {
@@ -36,6 +37,7 @@ impl AppRoute {
             AppRoute::Settings => "/settings".into(),
             AppRoute::Collection(id) => format!("/collections/{id}").into(),
             AppRoute::SharedEnvironments => "/environments".into(),
+            AppRoute::TestSuite(id) => format!("/tests/{id}").into(),
         }
     }
 
@@ -44,8 +46,12 @@ impl AppRoute {
     }
 }
 
-/// The title for `route`, from the stored names in `collections`.
-pub(super) fn route_title(route: AppRoute, collections: &[Arc<Collection>]) -> WindowTitle {
+/// The title for `route`, from the stored names in `collections` and `suites`.
+pub(super) fn route_title(
+    route: AppRoute,
+    collections: &[Arc<Collection>],
+    suites: &[Arc<TestSuite>],
+) -> WindowTitle {
     let find = |id| collections.iter().find(|collection| collection.id == id);
     match route {
         AppRoute::Request => WindowTitle::new("Untitled request"),
@@ -66,6 +72,16 @@ pub(super) fn route_title(route: AppRoute, collections: &[Arc<Collection>]) -> W
             .unwrap_or_else(|| WindowTitle::new(crate::WINDOW_TITLE)),
         AppRoute::Settings => WindowTitle::new("Settings"),
         AppRoute::SharedEnvironments => WindowTitle::new("Shared environments"),
+        AppRoute::TestSuite(id) => suites
+            .iter()
+            .find(|suite| suite.id == id)
+            .map(|suite| match suite.collection_id.and_then(find) {
+                Some(collection) => {
+                    WindowTitle::with_context(collection.name.clone(), suite.name.clone())
+                }
+                None => WindowTitle::new(suite.name.clone()),
+            })
+            .unwrap_or_else(|| WindowTitle::new(crate::WINDOW_TITLE)),
     }
 }
 
@@ -92,7 +108,11 @@ impl Workspace {
     }
 
     pub(super) fn title(&self, cx: &App) -> WindowTitle {
-        route_title(self.current_route(), self.collections.read(cx).all())
+        route_title(
+            self.current_route(),
+            self.collections.read(cx).all(),
+            self.test_suites.read(cx).all(),
+        )
     }
 
     /// Keeps the OS window title and edited dot in step. Each is an AppKit call
@@ -216,6 +236,11 @@ impl Workspace {
                 .find_saved_request(collection_id, request_id, cx)
                 .is_some(),
             AppRoute::Collection(id) => self.collections.read(cx).get(id).is_some(),
+            // Restored history can point at suites that haven't loaded yet.
+            AppRoute::TestSuite(id) => {
+                let suites = self.test_suites.read(cx);
+                suites.load_state() == LoadState::Loading || suites.get(id).is_some()
+            }
         }
     }
 
@@ -232,7 +257,10 @@ impl Workspace {
                         request_id,
                     }
             }
-            AppRoute::Settings | AppRoute::Collection(_) | AppRoute::SharedEnvironments => false,
+            AppRoute::Settings
+            | AppRoute::Collection(_)
+            | AppRoute::SharedEnvironments
+            | AppRoute::TestSuite(_) => false,
         }
     }
 
@@ -257,6 +285,7 @@ impl Workspace {
             }
             AppRoute::Collection(id) => self.show_collection(id, window, cx),
             AppRoute::SharedEnvironments => self.refresh_shared_environments_view(window, cx),
+            AppRoute::TestSuite(id) => self.show_test_suite(id, cx),
             AppRoute::Settings => {}
         }
         self.sync_library_selection(window, cx);
@@ -297,7 +326,10 @@ impl Workspace {
                 };
                 self.load_editor(content, &request, window, cx);
             }
-            AppRoute::Settings | AppRoute::Collection(_) | AppRoute::SharedEnvironments => {}
+            AppRoute::Settings
+            | AppRoute::Collection(_)
+            | AppRoute::SharedEnvironments
+            | AppRoute::TestSuite(_) => {}
         }
     }
 
@@ -308,6 +340,7 @@ impl Workspace {
             .child(self.settings_route())
             .child(self.collection_route())
             .child(self.shared_environments_route())
+            .child(self.test_suite_route())
     }
 
     fn request_response_route(&self) -> Route {
@@ -363,6 +396,13 @@ impl Workspace {
             .path("environments")
             .element(move |_, _| view.clone())
     }
+
+    fn test_suite_route(&self) -> Route {
+        let view = self.test_suite_view.clone();
+        Route::new()
+            .path("tests/:id")
+            .element(move |_, _| view.clone())
+    }
 }
 
 #[cfg(test)]
@@ -370,6 +410,7 @@ mod tests {
     use domain::{
         collection::{Item, SavedRequest},
         request::Request,
+        test_suite::{SuiteKind, SuiteType},
     };
 
     use super::*;
@@ -387,15 +428,15 @@ mod tests {
     fn draft_settings_and_shared_environments_have_fixed_titles() {
         let (collections, _, _) = library();
         assert_eq!(
-            route_title(AppRoute::SharedEnvironments, &collections),
+            route_title(AppRoute::SharedEnvironments, &collections, &[]),
             WindowTitle::new("Shared environments")
         );
         assert_eq!(
-            route_title(AppRoute::Request, &collections),
+            route_title(AppRoute::Request, &collections, &[]),
             WindowTitle::new("Untitled request")
         );
         assert_eq!(
-            route_title(AppRoute::Settings, &collections),
+            route_title(AppRoute::Settings, &collections, &[]),
             WindowTitle::new("Settings")
         );
     }
@@ -408,7 +449,7 @@ mod tests {
             request_id,
         };
         assert_eq!(
-            route_title(route, &collections),
+            route_title(route, &collections, &[]),
             WindowTitle::with_context("My API", "Get users")
         );
     }
@@ -417,7 +458,7 @@ mod tests {
     fn collection_shows_its_name() {
         let (collections, collection_id, _) = library();
         assert_eq!(
-            route_title(AppRoute::Collection(collection_id), &collections),
+            route_title(AppRoute::Collection(collection_id), &collections, &[]),
             WindowTitle::new("My API")
         );
     }
@@ -430,7 +471,7 @@ mod tests {
             collection_id,
             request_id,
         };
-        assert_eq!(route_title(route, &collections).name, "List users");
+        assert_eq!(route_title(route, &collections, &[]).name, "List users");
     }
 
     #[test]
@@ -440,7 +481,38 @@ mod tests {
             request_id: Uuid::new_v4(),
         };
         assert_eq!(
-            route_title(route, &[]),
+            route_title(route, &[], &[]),
+            WindowTitle::new(crate::WINDOW_TITLE)
+        );
+    }
+
+    fn suite(name: &str, collection_id: Option<Uuid>) -> Arc<TestSuite> {
+        Arc::new(TestSuite::new(
+            name,
+            collection_id,
+            SuiteKind::new(SuiteType::Api),
+        ))
+    }
+
+    #[test]
+    fn test_suite_path_and_title() {
+        let (collections, collection_id, _) = library();
+        let (smoke, auth) = (suite("Smoke", None), suite("Auth", Some(collection_id)));
+        let suites = [smoke.clone(), auth.clone()];
+        assert_eq!(
+            AppRoute::TestSuite(smoke.id).path(),
+            format!("/tests/{}", smoke.id)
+        );
+        assert_eq!(
+            route_title(AppRoute::TestSuite(smoke.id), &collections, &suites),
+            WindowTitle::new("Smoke")
+        );
+        assert_eq!(
+            route_title(AppRoute::TestSuite(auth.id), &collections, &suites),
+            WindowTitle::with_context("My API", "Auth")
+        );
+        assert_eq!(
+            route_title(AppRoute::TestSuite(Uuid::new_v4()), &collections, &suites),
             WindowTitle::new(crate::WINDOW_TITLE)
         );
     }

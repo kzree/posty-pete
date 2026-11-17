@@ -2,12 +2,10 @@ use std::{collections::HashSet, sync::Arc};
 
 use domain::{
     collection::Collection,
-    test_suite::{SuiteType, TestSuite},
+    test_suite::{STANDALONE, SuiteType, TestSuite},
 };
 use gpui::SharedString;
 use uuid::Uuid;
-
-pub(super) const STANDALONE: &str = "Standalone";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum GroupId {

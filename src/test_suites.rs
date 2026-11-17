@@ -82,6 +82,10 @@ impl TestSuites {
         test_suite::find(&self.suites, id)
     }
 
+    pub fn shared(&self, id: Uuid) -> Option<Arc<TestSuite>> {
+        self.suites.iter().find(|suite| suite.id == id).cloned()
+    }
+
     /// Resolves once every save requested so far has finished or failed, with
     /// the suites whose last save or delete failed.
     pub fn flushed(&self) -> impl Future<Output = Vec<Uuid>> + use<> {

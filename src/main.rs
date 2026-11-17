@@ -23,6 +23,7 @@ mod shared_environments_view;
 mod sidebar;
 mod spec_update_dialog;
 mod status_bar;
+mod test_suite_view;
 mod test_suites;
 #[cfg(test)]
 mod test_support;

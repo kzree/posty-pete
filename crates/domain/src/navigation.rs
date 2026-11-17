@@ -22,6 +22,9 @@ pub enum NavEntry {
         id: Uuid,
     },
     SharedEnvironments,
+    TestSuite {
+        id: Uuid,
+    },
 }
 
 impl NavEntry {
@@ -506,6 +509,43 @@ mod tests {
         assert_eq!(saved.entries[1], NavEntry::SharedEnvironments);
         let value = serde_json::to_value(&saved).unwrap();
         assert_eq!(value["entries"][1]["kind"], "shared_environments");
+    }
+
+    #[test]
+    fn test_suite_entry_round_trips() {
+        let id = Uuid::new_v4();
+        let saved = load(&format!(
+            r#"{{ "entries": [{{ "kind": "draft" }}, {{ "kind": "test_suite", "id": "{id}" }}], "index": 1 }}"#
+        ));
+        assert_eq!(saved.entries[1], NavEntry::TestSuite { id });
+        let value = serde_json::to_value(&saved).unwrap();
+        assert_eq!(value["entries"][1]["kind"], "test_suite");
+        assert_eq!(
+            serde_json::from_value::<SavedNavigation>(value).unwrap(),
+            saved
+        );
+    }
+
+    #[test]
+    fn files_from_before_test_suites_still_load() {
+        let id = Uuid::new_v4();
+        let saved = load(&format!(
+            r#"{{ "entries": [{{ "kind": "draft" }}, {{ "kind": "collection", "id": "{id}" }},
+                             {{ "kind": "settings" }}, {{ "kind": "shared_environments" }}],
+                 "index": 2, "draft": null, "active_environments": {{}},
+                 "recents": [{{ "kind": "collection", "id": "{id}" }}] }}"#
+        ));
+        assert_eq!(
+            saved.entries,
+            [
+                NavEntry::Draft,
+                NavEntry::Collection { id },
+                NavEntry::Settings,
+                NavEntry::SharedEnvironments
+            ]
+        );
+        assert_eq!(saved.index, 2);
+        assert_eq!(saved.recents.all(), [Recent::Collection { id }]);
     }
 
     #[test]

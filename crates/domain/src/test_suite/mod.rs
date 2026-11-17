@@ -31,6 +31,8 @@ pub use run::{
 
 pub const NEW_API_SUITE_NAME: &str = "New API test suite";
 pub const NEW_LOAD_TEST_NAME: &str = "New load test";
+/// Where suites without a collection are listed.
+pub const STANDALONE: &str = "Standalone";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TestSuite {

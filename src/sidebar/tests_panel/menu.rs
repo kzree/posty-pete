@@ -6,17 +6,14 @@ use gpui_component::{
 };
 use uuid::Uuid;
 
-use super::{
-    TestsPanel, TestsPanelEvent,
-    delegate::{TestsDelegate, type_icon},
-    groups::Row,
-};
+use super::{TestsPanel, TestsPanelEvent, delegate::TestsDelegate, groups::Row};
 use crate::{
     collections::LoadState,
     ui::{
         confirm_dialog::open_confirm_dialog,
         context_menu::{clear_right_click_on_dismiss, emit_item, update_item},
         rename_dialog::open_rename_dialog,
+        suite_icon::suite_icon,
     },
 };
 
@@ -106,7 +103,7 @@ pub(super) fn create_items(
             update_item(new_label(suite_type), panel, move |panel, _, cx| {
                 panel.create(suite_type, collection_id, cx)
             })
-            .icon(type_icon(suite_type))
+            .icon(suite_icon(suite_type))
         })
         .collect()
 }

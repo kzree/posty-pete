@@ -1,4 +1,7 @@
-use domain::command::{Command, CommandState};
+use domain::{
+    command::{Command, CommandState},
+    test_suite::SuiteType,
+};
 use gpui::{App, Context, FocusHandle, Window};
 use uuid::Uuid;
 
@@ -28,7 +31,10 @@ impl Workspace {
             | AppRoute::SavedRequest {
                 collection_id: id, ..
             } => Some(id),
-            AppRoute::Request | AppRoute::Settings | AppRoute::SharedEnvironments => None,
+            AppRoute::Request
+            | AppRoute::Settings
+            | AppRoute::SharedEnvironments
+            | AppRoute::TestSuite(_) => None,
         }
     }
 
@@ -62,6 +68,8 @@ impl Workspace {
                 }
             }
             Command::NewSharedEnvironment => self.add_shared_environment(window, cx),
+            Command::NewApiTestSuite => self.create_test_suite(SuiteType::Api, None, window, cx),
+            Command::NewLoadTest => self.create_test_suite(SuiteType::Load, None, window, cx),
             _ => {}
         }
     }

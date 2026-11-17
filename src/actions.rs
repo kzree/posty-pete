@@ -57,7 +57,11 @@ pub fn action(command: Command) -> Option<Box<dyn Action>> {
         Command::Settings => Box::new(OpenSettings),
         Command::Quit => Box::new(Quit),
         Command::ImportOpenApi => Box::new(ImportOpenApi),
-        Command::NewCollection | Command::NewEnvironment | Command::NewSharedEnvironment => {
+        Command::NewCollection
+        | Command::NewEnvironment
+        | Command::NewSharedEnvironment
+        | Command::NewApiTestSuite
+        | Command::NewLoadTest => {
             return None;
         }
     };
@@ -213,7 +217,9 @@ mod tests {
             [
                 Command::NewCollection,
                 Command::NewEnvironment,
-                Command::NewSharedEnvironment
+                Command::NewSharedEnvironment,
+                Command::NewApiTestSuite,
+                Command::NewLoadTest
             ]
         );
     }

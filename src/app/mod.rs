@@ -61,6 +61,7 @@ use crate::{
         tests_panel::TestsPanel,
     },
     status_bar::StatusBar,
+    test_suite_view::TestSuiteView,
     test_suites::TestSuites,
     ui::loading_bar::LoadingBar,
 };
@@ -109,6 +110,7 @@ pub struct Workspace {
     tests_panel: Entity<TestsPanel>,
     collection_view: Entity<CollectionView>,
     shared_environments_view: Entity<SharedEnvironmentsView>,
+    test_suite_view: Entity<TestSuiteView>,
     settings_page: Entity<SettingsPage>,
     loading_bar: Entity<LoadingBar>,
     client: domain::http::SettingsClient,
@@ -166,6 +168,7 @@ impl Workspace {
             workspace.subscribe_shared_environments(window, cx),
             workspace.subscribe_test_suites(window, cx),
             workspace.subscribe_tests_panel(window, cx),
+            workspace.subscribe_test_suite_view(window, cx),
             Self::subscribe_settings(window, cx),
             workspace.subscribe_library(window, cx),
             workspace.subscribe_collection_view(window, cx),
@@ -213,6 +216,7 @@ impl Workspace {
         });
         let collection_view = cx.new(|cx| CollectionView::new(window, cx));
         let shared_environments_view = cx.new(|cx| SharedEnvironmentsView::new(window, cx));
+        let test_suite_view = cx.new(|_| TestSuiteView::new());
         let settings_page = cx.new(|cx| SettingsPage::new(window, cx));
         let loading_bar = cx.new(|_| LoadingBar::default());
         let history = cx.new(History::new);
@@ -230,6 +234,7 @@ impl Workspace {
             tests_panel,
             collection_view,
             shared_environments_view,
+            test_suite_view,
             settings_page,
             loading_bar,
             client: domain::http::SettingsClient::new(&AppSettings::get(cx).requests),
@@ -321,6 +326,18 @@ impl Workspace {
                 this.on_tests_panel_event(event, window, cx)
             }),
         ]
+    }
+
+    fn subscribe_test_suite_view(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Subscription> {
+        vec![cx.subscribe_in(
+            &self.test_suite_view,
+            window,
+            |this, _, event, window, cx| this.on_test_suite_view_event(event, window, cx),
+        )]
     }
 
     fn subscribe_settings(window: &mut Window, cx: &mut Context<Self>) -> Vec<Subscription> {
@@ -531,10 +548,13 @@ impl Workspace {
         if window.has_active_dialog(cx) {
             return;
         }
-        let mut entries = domain::palette::entries(
-            self.collections.read(cx).all(),
-            self.shared_environments.read(cx).all(),
-        );
+        let collections = self.collections.read(cx).all();
+        let mut entries =
+            domain::palette::entries(collections, self.shared_environments.read(cx).all());
+        entries.extend(domain::palette::test_suite_entries(
+            self.test_suites.read(cx).all(),
+            collections,
+        ));
         let dirty = self.is_dirty_now(window, cx);
         let state = self.command_state(dirty, cx);
         entries.extend(domain::palette::command_entries(

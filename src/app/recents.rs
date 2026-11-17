@@ -1,4 +1,4 @@
-use domain::recents::{Recent, Recents};
+use domain::recents::{Existing, Recent, Recents};
 use gpui::Context;
 
 use super::Workspace;
@@ -19,14 +19,20 @@ impl Workspace {
     }
 
     /// Drops recents whose item was deleted, once the collections are loaded.
+    /// Shared environments and test suites are checked once they're loaded too.
     pub(super) fn prune_recents(&mut self, cx: &mut Context<Self>) {
         let collections = self.collections.read(cx);
         if collections.load_state() != LoadState::Loaded {
             return;
         }
         let shared = self.shared_environments.read(cx);
-        let shared = shared.is_loaded().then(|| shared.all());
-        if self.recents.prune(collections.all(), shared) {
+        let suites = self.test_suites.read(cx);
+        let existing = Existing {
+            collections: collections.all(),
+            shared: shared.is_loaded().then(|| shared.all()),
+            suites: (suites.load_state() == LoadState::Loaded).then(|| suites.all()),
+        };
+        if self.recents.prune(&existing) {
             self.schedule_navigation_save(cx);
         }
     }

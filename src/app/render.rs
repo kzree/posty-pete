@@ -149,6 +149,12 @@ impl Workspace {
     fn render_title_bar(&self, cx: &mut Context<Self>) -> WindowTitleBar {
         let title_collection = match self.current_route() {
             AppRoute::SavedRequest { collection_id, .. } => Some(collection_id),
+            AppRoute::TestSuite(id) => self
+                .test_suites
+                .read(cx)
+                .get(id)
+                .and_then(|suite| suite.collection_id)
+                .filter(|id| self.collections.read(cx).get(*id).is_some()),
             _ => None,
         };
         WindowTitleBar::new(self.title(cx))

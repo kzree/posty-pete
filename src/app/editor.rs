@@ -321,16 +321,19 @@ impl Workspace {
         }
     }
 
-    /// Selects the library row for what the main pane shows.
+    /// Selects the library and Tests rows for what the main pane shows.
     pub(super) fn sync_library_selection(&mut self, window: &mut Window, cx: &mut App) {
         let selected = match self.current_route() {
             AppRoute::SavedRequest { request_id, .. } => Some(request_id),
             AppRoute::Collection(id) => Some(id),
             AppRoute::SharedEnvironments => self.shared_environments_view.read(cx).selected(cx),
-            AppRoute::Request | AppRoute::Settings => None,
+            AppRoute::Request | AppRoute::Settings | AppRoute::TestSuite(_) => None,
         };
         self.library_panel
             .update(cx, |panel, cx| panel.set_selected(selected, window, cx));
+        let suite = self.current_test_suite();
+        self.tests_panel
+            .update(cx, |panel, cx| panel.set_selected(suite, window, cx));
     }
 
     /// Hands the editor the current stored name of the saved request it holds,

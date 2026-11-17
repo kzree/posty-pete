@@ -22,9 +22,12 @@ use gpui_component::{
 use uuid::Uuid;
 
 use super::{panel_header, placeholder};
-use crate::{collections::LoadState, ui::context_menu::update_item};
-use delegate::{TestsDelegate, type_icon};
-use groups::{GroupId, Row};
+use crate::{
+    collections::LoadState,
+    ui::{context_menu::update_item, suite_icon::suite_icon},
+};
+use delegate::TestsDelegate;
+use groups::{GroupId, Row, RowKey};
 use menu::{context_menu, create_items, new_label};
 
 pub enum TestsPanelEvent {
@@ -33,13 +36,7 @@ pub enum TestsPanelEvent {
         suite_type: SuiteType,
         collection_id: Option<Uuid>,
     },
-    Open(
-        #[cfg_attr(
-            not(test),
-            expect(dead_code, reason = "the suite page (task 139) opens it")
-        )]
-        Uuid,
-    ),
+    Open(Uuid),
     Rename {
         id: Uuid,
         name: String,
@@ -90,6 +87,35 @@ impl TestsPanel {
         });
         self.list.update(cx, |list, cx| {
             list.set_right_clicked_index(None, window, cx)
+        });
+    }
+
+    /// Expands the group holding suite `id`.
+    pub fn reveal(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        self.list.update(cx, |list, cx| {
+            let delegate = list.delegate_mut();
+            if let Some(group) = delegate.group_of(id) {
+                delegate.expand(group);
+            }
+            cx.notify();
+        });
+    }
+
+    /// Selects suite `id`'s row if it's shown. `None` clears a selected
+    /// suite, but keeps a selected group.
+    pub fn set_selected(&mut self, id: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
+        self.list.update(cx, |list, cx| {
+            let delegate = list.delegate();
+            let ix = match id {
+                Some(id) => delegate.index_of(RowKey::Suite(id)),
+                None => list
+                    .selected_index()
+                    .filter(|ix| matches!(delegate.row(*ix), Some(Row::Group { .. }))),
+            };
+            if list.selected_index() != ix {
+                list.set_selected_index(ix, window, cx);
+                cx.notify();
+            }
         });
     }
 
@@ -159,7 +185,7 @@ impl TestsPanel {
                     |menu, suite_type| {
                         let (panel, collections) = (panel.clone(), collections.clone());
                         menu.submenu_with_icon(
-                            Some(type_icon(suite_type)),
+                            Some(suite_icon(suite_type)),
                             format!("{} in", new_label(suite_type)),
                             window,
                             cx,
@@ -185,7 +211,7 @@ impl TestsPanel {
             Button::new(id)
                 .outline()
                 .small()
-                .icon(type_icon(suite_type))
+                .icon(suite_icon(suite_type))
                 .label(new_label(suite_type))
                 .on_click(cx.listener(move |this, _, _, cx| this.create(suite_type, None, cx)))
         };
@@ -353,5 +379,52 @@ mod tests {
                 .map(Row::key)
         });
         assert_eq!(selected, Some(groups::RowKey::Suite(gamma.id)));
+    }
+
+    fn selected_key(panel: &Entity<TestsPanel>, cx: &mut VisualTestContext) -> Option<RowKey> {
+        panel.read_with(cx, |panel, cx| {
+            let list = panel.list.read(cx);
+            list.selected_index()
+                .and_then(|ix| list.delegate().row(ix))
+                .map(Row::key)
+        })
+    }
+
+    #[gpui::test]
+    fn reveal_and_set_selected_follow_the_open_suite(cx: &mut TestAppContext) {
+        let (panel, _, cx) = open_panel(cx);
+        let collection = Arc::new(Collection::new("Pets"));
+        let suite = Arc::new(TestSuite::new(
+            "Smoke",
+            Some(collection.id),
+            SuiteKind::new(SuiteType::Api),
+        ));
+        panel.update_in(cx, |panel, window, cx| {
+            panel.set_suites(
+                vec![suite.clone()],
+                vec![collection.clone()],
+                LoadState::Loaded,
+                window,
+                cx,
+            )
+        });
+        confirm(&panel, 0, cx);
+        assert_eq!(row_count(&panel, cx), 1);
+
+        panel.update_in(cx, |panel, window, cx| panel.set_selected(None, window, cx));
+        assert_eq!(
+            selected_key(&panel, cx),
+            Some(RowKey::Group(GroupId::Collection(collection.id)))
+        );
+
+        panel.update_in(cx, |panel, window, cx| {
+            panel.reveal(suite.id, cx);
+            panel.set_selected(Some(suite.id), window, cx);
+        });
+        assert_eq!(row_count(&panel, cx), 2);
+        assert_eq!(selected_key(&panel, cx), Some(RowKey::Suite(suite.id)));
+
+        panel.update_in(cx, |panel, window, cx| panel.set_selected(None, window, cx));
+        assert_eq!(selected_key(&panel, cx), None);
     }
 }

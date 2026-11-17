@@ -10,6 +10,7 @@ use super::{
     command::Command,
     environment::Environment,
     settings_index::SettingsSection,
+    test_suite::TestSuite,
 };
 
 /// How many items, and separately how many commands, are kept.
@@ -39,6 +40,9 @@ pub enum Recent {
     SettingsPage {
         section: SettingsSection,
     },
+    TestSuite {
+        id: Uuid,
+    },
     Command {
         command: Command,
     },
@@ -49,9 +53,14 @@ impl Recent {
         matches!(self, Self::Command { .. })
     }
 
-    /// Whether it's still there. Shared environments count as there while
-    /// `shared` isn't loaded.
-    fn exists(self, collections: &[Arc<Collection>], shared: Option<&[Arc<Environment>]>) -> bool {
+    /// Whether it's still there. Shared environments and test suites count
+    /// as there while `shared` or `suites` isn't loaded.
+    fn exists(self, items: &Existing) -> bool {
+        let Existing {
+            collections,
+            shared,
+            suites,
+        } = *items;
         let collection = |id: Uuid| collections.iter().find(|collection| collection.id == id);
         match self {
             Self::Request {
@@ -77,9 +86,20 @@ impl Recent {
             Self::SharedEnvironment { id } => {
                 shared.is_none_or(|shared| shared.iter().any(|environment| environment.id == id))
             }
+            Self::TestSuite { id } => {
+                suites.is_none_or(|suites| suites.iter().any(|suite| suite.id == id))
+            }
             Self::SettingsPage { .. } | Self::Command { .. } => true,
         }
     }
+}
+
+/// What recents are checked against; `None` for what hasn't loaded.
+#[derive(Clone, Copy)]
+pub struct Existing<'a> {
+    pub collections: &'a [Arc<Collection>],
+    pub shared: Option<&'a [Arc<Environment>]>,
+    pub suites: Option<&'a [Arc<TestSuite>]>,
 }
 
 /// Newest first, without repeats, at most [`CAP`] items and [`CAP`] commands.
@@ -155,13 +175,9 @@ impl Recents {
     }
 
     /// Drops what no longer exists. Returns whether anything was dropped.
-    pub fn prune(
-        &mut self,
-        collections: &[Arc<Collection>],
-        shared: Option<&[Arc<Environment>]>,
-    ) -> bool {
+    pub fn prune(&mut self, existing: &Existing) -> bool {
         let before = self.0.len();
-        self.0.retain(|recent| recent.exists(collections, shared));
+        self.0.retain(|recent| recent.exists(existing));
         self.0.len() != before
     }
 }
@@ -187,6 +203,7 @@ mod tests {
     use crate::{
         collection::{Folder, Item, SavedRequest},
         request::Request,
+        test_suite::{SuiteKind, SuiteType},
     };
 
     fn collection() -> Recent {
@@ -305,6 +322,11 @@ mod tests {
         api.environments = vec![Environment::new("Staging")];
         let shared = vec![Arc::new(Environment::new("Local"))];
         let collections = vec![Arc::new(api.clone())];
+        let suites = vec![Arc::new(TestSuite::new(
+            "Smoke",
+            None,
+            SuiteKind::new(SuiteType::Api),
+        ))];
 
         let existing = [
             Recent::Collection { id: api.id },
@@ -321,6 +343,7 @@ mod tests {
                 environment_id: api.environments[0].id,
             },
             Recent::SharedEnvironment { id: shared[0].id },
+            Recent::TestSuite { id: suites[0].id },
             Recent::SettingsPage {
                 section: SettingsSection::Appearance,
             },
@@ -341,19 +364,48 @@ mod tests {
                 environment_id: Uuid::new_v4(),
             },
             Recent::SharedEnvironment { id: Uuid::new_v4() },
+            Recent::TestSuite { id: Uuid::new_v4() },
         ];
         let mut recents = Recents::new(deleted.into_iter().chain(existing));
-        assert!(recents.prune(&collections, Some(&shared)));
+        let items = Existing {
+            collections: &collections,
+            shared: Some(&shared),
+            suites: Some(&suites),
+        };
+        assert!(recents.prune(&items));
         assert_eq!(recents.all(), existing);
-        assert!(!recents.prune(&collections, Some(&shared)));
+        assert!(!recents.prune(&items));
+    }
+
+    fn nothing_loaded() -> Existing<'static> {
+        Existing {
+            collections: &[],
+            shared: None,
+            suites: None,
+        }
     }
 
     #[test]
     fn shared_environments_are_kept_until_they_load() {
         let recent = Recent::SharedEnvironment { id: Uuid::new_v4() };
         let mut recents = Recents::new([recent]);
-        assert!(!recents.prune(&[], None));
-        assert!(recents.prune(&[], Some(&[])));
+        assert!(!recents.prune(&nothing_loaded()));
+        assert!(recents.prune(&Existing {
+            shared: Some(&[]),
+            ..nothing_loaded()
+        }));
+        assert!(recents.is_empty());
+    }
+
+    #[test]
+    fn test_suites_are_kept_until_they_load() {
+        let recent = Recent::TestSuite { id: Uuid::new_v4() };
+        let mut recents = Recents::new([recent]);
+        assert!(!recents.prune(&nothing_loaded()));
+        assert!(recents.prune(&Existing {
+            suites: Some(&[]),
+            ..nothing_loaded()
+        }));
         assert!(recents.is_empty());
     }
 
@@ -368,11 +420,13 @@ mod tests {
                 section: SettingsSection::HistoryAndData,
             },
             command(Command::SaveAs),
+            Recent::TestSuite { id: Uuid::new_v4() },
         ]);
         let value = serde_json::to_value(&recents).unwrap();
         assert_eq!(value[1]["kind"], "settings_page");
         assert_eq!(value[1]["section"], "history_and_data");
         assert_eq!(value[2]["command"], "save_as");
+        assert_eq!(value[3]["kind"], "test_suite");
         assert_eq!(serde_json::from_value::<Recents>(value).unwrap(), recents);
     }
 

@@ -143,6 +143,7 @@ impl From<AppRoute> for NavEntry {
             AppRoute::Settings => NavEntry::Settings,
             AppRoute::Collection(id) => NavEntry::Collection { id },
             AppRoute::SharedEnvironments => NavEntry::SharedEnvironments,
+            AppRoute::TestSuite(id) => NavEntry::TestSuite { id },
         }
     }
 }
@@ -161,6 +162,7 @@ impl From<NavEntry> for AppRoute {
             NavEntry::Settings => AppRoute::Settings,
             NavEntry::Collection { id } => AppRoute::Collection(id),
             NavEntry::SharedEnvironments => AppRoute::SharedEnvironments,
+            NavEntry::TestSuite { id } => AppRoute::TestSuite(id),
         }
     }
 }
@@ -456,6 +458,7 @@ mod tests {
             AppRoute::Settings,
             AppRoute::Collection(Uuid::new_v4()),
             AppRoute::SharedEnvironments,
+            AppRoute::TestSuite(Uuid::new_v4()),
         ];
         for route in routes {
             assert_eq!(AppRoute::from(NavEntry::from(route)), route);

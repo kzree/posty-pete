@@ -13,6 +13,7 @@ use super::{
     recents::Recent,
     request::HttpMethod,
     settings_index::{Setting, SettingsSection},
+    test_suite::{self, SuiteType, TestSuite},
 };
 
 /// What the palette was opened to search.
@@ -20,7 +21,7 @@ use super::{
 pub enum Scope {
     /// Everything (cmd+K).
     All,
-    /// Saved requests, collections, folders and environments (cmd+P).
+    /// Saved requests, collections, folders, environments and test suites (cmd+P).
     Items,
 }
 
@@ -88,19 +89,21 @@ pub enum Group {
     Collections,
     Folders,
     Environments,
+    Tests,
     History,
     Commands,
     Settings,
 }
 
 impl Group {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Recent,
         Self::RecentCommands,
         Self::Requests,
         Self::Collections,
         Self::Folders,
         Self::Environments,
+        Self::Tests,
         Self::History,
         Self::Commands,
         Self::Settings,
@@ -114,6 +117,7 @@ impl Group {
             Self::Collections => "Collections",
             Self::Folders => "Folders",
             Self::Environments => "Environments",
+            Self::Tests => "Tests",
             Self::History => "History",
             Self::Commands => "Commands",
             Self::Settings => "Settings",
@@ -124,7 +128,7 @@ impl Group {
     pub fn is_item(self) -> bool {
         matches!(
             self,
-            Self::Requests | Self::Collections | Self::Folders | Self::Environments
+            Self::Requests | Self::Collections | Self::Folders | Self::Environments | Self::Tests
         )
     }
 }
@@ -146,6 +150,7 @@ pub enum Target {
         collection_id: Uuid,
         environment_id: Uuid,
     },
+    TestSuite(Uuid),
     /// A history entry, by its id in the history database.
     History(i64),
     Command(Command),
@@ -179,6 +184,7 @@ impl From<Recent> for Target {
                 collection_id,
                 environment_id,
             },
+            Recent::TestSuite { id } => Self::TestSuite(id),
             Recent::SettingsPage { section } => Self::SettingsSection(section),
             Recent::Command { command } => Self::Command(command),
         }
@@ -193,6 +199,7 @@ impl Target {
             Self::Collection(_) => Group::Collections,
             Self::Folder { .. } => Group::Folders,
             Self::SharedEnvironment(_) | Self::CollectionEnvironment { .. } => Group::Environments,
+            Self::TestSuite(_) => Group::Tests,
             Self::History(_) => Group::History,
             Self::Command(_) => Group::Commands,
             Self::SettingsSection(_) | Self::Setting(_) => Group::Settings,
@@ -209,11 +216,13 @@ pub struct Entry {
     pub group: Group,
     pub name: String,
     /// The collection and folders holding a request or folder, the collection
-    /// of a collection environment, [`SHARED_LOCATION`] for a shared one, the
-    /// page and group of a setting, when a history entry was sent, and empty
-    /// otherwise.
+    /// of a collection environment or test suite, [`SHARED_LOCATION`] for a
+    /// shared environment, [`test_suite::STANDALONE`] for a standalone suite,
+    /// the page and group of a setting, when a history entry was sent, and
+    /// empty otherwise.
     pub location: String,
     pub method: Option<HttpMethod>,
+    pub suite_type: Option<SuiteType>,
     name_lower: String,
     path_lower: String,
     /// A saved request's "method url", searched like a history entry's.
@@ -229,6 +238,7 @@ impl Entry {
             name,
             location,
             method,
+            suite_type: None,
             name_lower: String::new(),
             path_lower: String::new(),
             url_lower: String::new(),
@@ -250,7 +260,7 @@ impl Entry {
             return self.name.clone();
         }
         let separator = match self.target.group() {
-            Group::Environments | Group::Settings => "›",
+            Group::Environments | Group::Tests | Group::Settings => "›",
             _ => "/",
         };
         format!("{} {separator} {}", self.location, self.name)
@@ -295,6 +305,36 @@ pub fn entries(collections: &[Arc<Collection>], shared: &[Arc<Environment>]) -> 
         )
     }));
     entries
+}
+
+/// `suites` in the order given, located in their collection or as standalone.
+pub fn test_suite_entries(
+    suites: &[Arc<TestSuite>],
+    collections: &[Arc<Collection>],
+) -> Vec<Entry> {
+    suites
+        .iter()
+        .map(|suite| {
+            let location = suite
+                .collection_id
+                .and_then(|id| collections.iter().find(|collection| collection.id == id))
+                .map_or(test_suite::STANDALONE, |collection| &collection.name);
+            let suite_type = suite.suite_type();
+            Entry {
+                suite_type: Some(suite_type),
+                keywords: match suite_type {
+                    SuiteType::Api => &["test", "api"],
+                    SuiteType::Load => &["test", "load", "performance"],
+                },
+                ..Entry::new(
+                    Target::TestSuite(suite.id),
+                    suite.name.clone(),
+                    location.to_string(),
+                    None,
+                )
+            }
+        })
+        .collect()
 }
 
 /// Entries for `commands`, in the order given.
@@ -1379,5 +1419,95 @@ mod tests {
             outline(&with_recents(with_settings(), &[]), "", Scope::All),
             outline(&entries, "", Scope::All)
         );
+    }
+
+    fn with_suites() -> (Vec<Entry>, Vec<Arc<TestSuite>>) {
+        let collections = sample();
+        let suite = |name: &str, collection_id, suite_type| {
+            Arc::new(TestSuite::new(
+                name,
+                collection_id,
+                test_suite::SuiteKind::new(suite_type),
+            ))
+        };
+        let suites = vec![
+            suite("Checkout", Some(collections[1].id), SuiteType::Load),
+            suite("Smoke", None, SuiteType::Api),
+            suite("Orphan", Some(Uuid::new_v4()), SuiteType::Api),
+        ];
+        let mut entries = entries(&collections, &shared());
+        entries.extend(test_suite_entries(&suites, &collections));
+        (entries, suites)
+    }
+
+    #[test]
+    fn test_suites_are_listed_in_their_collection_or_standalone() {
+        let (entries, suites) = with_suites();
+        let tests: Vec<&Entry> = entries
+            .iter()
+            .filter(|entry| entry.group == Group::Tests)
+            .collect();
+        let paths: Vec<String> = tests.iter().map(|entry| entry.path()).collect();
+        assert_eq!(
+            paths,
+            [
+                "Billing › Checkout",
+                "Standalone › Smoke",
+                "Standalone › Orphan"
+            ]
+        );
+        assert_eq!(tests[0].target, Target::TestSuite(suites[0].id));
+        assert_eq!(tests[0].suite_type, Some(SuiteType::Load));
+        assert_eq!(tests[1].suite_type, Some(SuiteType::Api));
+    }
+
+    #[test]
+    fn test_suites_are_items_after_environments() {
+        let (mut entries, _) = with_suites();
+        entries.extend(command_entries([Command::NewApiTestSuite]));
+        let expected = [
+            "Requests",
+            "Collections",
+            "Folders",
+            "Environments",
+            "Tests",
+        ];
+        assert_eq!(groups(&entries, "", Scope::Items), expected);
+        assert_eq!(
+            groups(&entries, "", Scope::All),
+            [&expected[..], &["Commands"]].concat()
+        );
+    }
+
+    #[test]
+    fn test_suites_match_their_name_and_type() {
+        let (mut entries, _) = with_suites();
+        entries.extend(command_entries([
+            Command::NewApiTestSuite,
+            Command::NewLoadTest,
+        ]));
+        assert_eq!(names(&entries, "smoke"), ["Smoke"]);
+        assert_eq!(
+            outline(&entries, "performance", Scope::All),
+            [
+                ("Tests", vec!["Checkout".to_string()]),
+                ("Commands", vec!["New load test".to_string()])
+            ]
+        );
+        assert_eq!(
+            outline(&entries, "> new api", Scope::All),
+            [("Commands", vec!["New API test suite".to_string()])]
+        );
+    }
+
+    #[test]
+    fn recent_test_suites_open_their_suite() {
+        let (entries, suites) = with_suites();
+        let recents = [Recent::TestSuite { id: suites[1].id }];
+        let recent = recent_entries(&entries, &recents);
+        assert_eq!(recent.len(), 1);
+        assert_eq!(recent[0].group, Group::Recent);
+        assert_eq!(recent[0].target, Target::TestSuite(suites[1].id));
+        assert!(recent_entries(&entries, &[Recent::TestSuite { id: Uuid::new_v4() }]).is_empty());
     }
 }

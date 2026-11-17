@@ -162,6 +162,7 @@ impl Workspace {
             self.sync_editor_name(window, cx);
         }
         self.refresh_collection_view(window, cx);
+        self.refresh_test_suite_view(cx);
         self.refresh_shared_environments_view(window, cx);
         self.refresh_library_environments(window, cx);
         self.refresh_tests_panel(window, cx);
@@ -363,6 +364,7 @@ impl Workspace {
                 collection_id,
                 environment_id,
             } => self.open_environments(collection_id, Some(environment_id), window, cx),
+            Target::TestSuite(id) => self.open_test_suite(id, window, cx),
             Target::History(id) => self.open_history(id, OpenMode::Load, cx),
             Target::Command(command) => self.run_command(command, window, cx),
             Target::SettingsSection(section) => self.open_settings_section(section, window, cx),

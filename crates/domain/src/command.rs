@@ -14,6 +14,8 @@ pub enum Command {
     NewCollection,
     NewEnvironment,
     NewSharedEnvironment,
+    NewApiTestSuite,
+    NewLoadTest,
     ImportOpenApi,
     Back,
     Forward,
@@ -29,7 +31,7 @@ pub enum Command {
 
 impl Command {
     /// In palette order.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 22] = [
         Self::NewRequest,
         Self::Save,
         Self::SaveAs,
@@ -39,6 +41,8 @@ impl Command {
         Self::NewCollection,
         Self::NewEnvironment,
         Self::NewSharedEnvironment,
+        Self::NewApiTestSuite,
+        Self::NewLoadTest,
         Self::ImportOpenApi,
         Self::Back,
         Self::Forward,
@@ -64,6 +68,8 @@ impl Command {
             Self::NewCollection => "New collection",
             Self::NewEnvironment => "New environment",
             Self::NewSharedEnvironment => "New shared environment",
+            Self::NewApiTestSuite => crate::test_suite::NEW_API_SUITE_NAME,
+            Self::NewLoadTest => crate::test_suite::NEW_LOAD_TEST_NAME,
             Self::ImportOpenApi => "Import from OpenAPI",
             Self::Back => "Back",
             Self::Forward => "Forward",
@@ -90,6 +96,8 @@ impl Command {
             Self::NewCollection => &["create", "add"],
             Self::NewEnvironment => &["create", "add", "variables"],
             Self::NewSharedEnvironment => &["create", "add", "variables", "global"],
+            Self::NewApiTestSuite => &["create", "add", "tests", "steps", "checks"],
+            Self::NewLoadTest => &["create", "add", "tests", "performance", "stress"],
             Self::ImportOpenApi => &[
                 "swagger",
                 "spec",
@@ -125,6 +133,8 @@ impl Command {
             Self::NewRequest
             | Self::NewCollection
             | Self::NewSharedEnvironment
+            | Self::NewApiTestSuite
+            | Self::NewLoadTest
             | Self::ImportOpenApi
             | Self::ToggleSidebar
             | Self::Library
