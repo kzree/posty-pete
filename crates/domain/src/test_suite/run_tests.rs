@@ -13,6 +13,7 @@ use crate::{
     http::{ClientConfig, ProxyConfig},
     request::{Auth, KeyValue},
     send_error,
+    store::test_support::TempDir,
     test_suite::ExtractSource,
 };
 
@@ -600,7 +601,7 @@ fn repeat_runs_every_iteration_with_fresh_run_variables() {
     let iterations: Vec<usize> = events
         .iter()
         .filter_map(|event| match event {
-            RunEvent::IterationStarted { iteration } => Some(*iteration),
+            RunEvent::IterationStarted { iteration, .. } => Some(*iteration),
             _ => None,
         })
         .collect();
@@ -715,4 +716,144 @@ fn cancelling_a_single_step_aborts_its_request() {
 
     assert!(block_on(result).is_err());
     assert_eq!(seen.recv_timeout(Duration::from_secs(2)).unwrap(), CLOSED);
+}
+
+fn with_data(steps: Vec<Step>, repeat: u32, data_file: std::path::PathBuf) -> ApiSuite {
+    ApiSuite {
+        steps,
+        options: crate::test_suite::ApiOptions {
+            repeat,
+            delay_ms: 0,
+            data_file: Some(data_file),
+        },
+    }
+}
+
+fn data_dir(name: &str, contents: &str) -> (TempDir, std::path::PathBuf) {
+    let dir = TempDir::new();
+    std::fs::create_dir_all(dir.path()).unwrap();
+    let path = dir.path().join(name);
+    std::fs::write(&path, contents).unwrap();
+    (dir, path)
+}
+
+#[test]
+fn each_data_row_is_an_iteration_between_extracted_values_and_the_environment() {
+    let (addr, seen) = serve(|path| match path {
+        path if path.starts_with("/login") => Some(json(r#"{"token": "extracted"}"#)),
+        _ => Some(OK.into()),
+    });
+    let (mut collection, refs) = collection(addr, &["/login", "/me"]);
+    collection.variables.extend([
+        row("user", "env-user"),
+        row("token", "env-token"),
+        row("region", "env-region"),
+    ]);
+    let request = |collection: &mut Collection, index: usize| match &mut collection.items[index] {
+        crate::collection::Item::Request(saved) => saved
+            .request
+            .url
+            .push_str("?u={{user}}&t={{token}}&r={{region}}"),
+        _ => unreachable!(),
+    };
+    request(&mut collection, 0);
+    request(&mut collection, 1);
+    let mut login = Step::new(refs[0]);
+    login.extract = vec![Extraction::new(
+        "token",
+        ExtractSource::JsonPath {
+            path: "$.token".into(),
+        },
+    )];
+    let (_dir, path) = data_dir("rows.csv", "user,token\nalice,row-a\nbob,row-b\n");
+
+    let events = run_all(
+        with_data(vec![login, Step::new(refs[1])], 2, path),
+        context(collection),
+    );
+
+    assert!(matches!(
+        events[0],
+        RunEvent::Started {
+            steps: 2,
+            iterations: 4
+        }
+    ));
+    let rows: Vec<(usize, Option<usize>)> = events
+        .iter()
+        .filter_map(|event| match event {
+            RunEvent::IterationStarted { iteration, row } => Some((*iteration, *row)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [(0, Some(0)), (1, Some(1)), (2, Some(0)), (3, Some(1))]
+    );
+    let urls: Vec<String> = heads(&seen)
+        .iter()
+        .map(|head| requested(head).to_owned())
+        .collect();
+    assert_eq!(
+        urls,
+        [
+            "/login?u=alice&t=row-a&r=env-region",
+            "/me?u=alice&t=extracted&r=env-region",
+            "/login?u=bob&t=row-b&r=env-region",
+            "/me?u=bob&t=extracted&r=env-region",
+            "/login?u=alice&t=row-a&r=env-region",
+            "/me?u=alice&t=extracted&r=env-region",
+            "/login?u=bob&t=row-b&r=env-region",
+            "/me?u=bob&t=extracted&r=env-region",
+        ]
+    );
+    let summary = finished(&events);
+    assert_eq!(summary.passed, 8);
+    assert_eq!(
+        summary.data_row,
+        RunVariables::from([
+            ("user".into(), "bob".into()),
+            ("token".into(), "row-b".into())
+        ])
+    );
+    assert_eq!(
+        summary.step_variables(),
+        RunVariables::from([
+            ("user".into(), "bob".into()),
+            ("token".into(), "extracted".into())
+        ])
+    );
+}
+
+#[test]
+fn a_bad_data_file_fails_the_run_before_it_starts() {
+    let (addr, seen) = serve(|_| Some(OK.into()));
+    let (collection, refs) = collection(addr, &["/a"]);
+    let (dir, ragged) = data_dir("ragged.csv", "a,b\n1,2\n3\n");
+
+    for (path, expected) in [
+        (
+            ragged,
+            DataFileError::RaggedRow {
+                line: 3,
+                values: 1,
+                columns: 2,
+            },
+        ),
+        (
+            dir.path().join("missing.json"),
+            DataFileError::Read(String::new()),
+        ),
+    ] {
+        let events = run_all(
+            with_data(vec![Step::new(refs[0])], 1, path),
+            context(collection.clone()),
+        );
+        match (&events[..], expected) {
+            ([RunEvent::DataFileFailed(DataFileError::Read(_))], DataFileError::Read(_)) => {}
+            ([RunEvent::DataFileFailed(error)], expected) => assert_eq!(*error, expected),
+            (other, _) => panic!("{other:?}"),
+        }
+    }
+    assert!(heads(&seen).is_empty());
 }

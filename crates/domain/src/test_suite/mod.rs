@@ -9,12 +9,14 @@ use uuid::Uuid;
 use crate::collection::{Collection, SavedRequest};
 
 mod check;
+mod data_file;
 mod edit;
 mod extraction;
 mod references;
 mod run;
 
 pub use check::{Check, CheckResult, JsonType, MAX_RESULT_CHARS, check_all};
+pub use data_file::{DataFile, DataFileError, DataPreview};
 pub use edit::{
     add_endpoint, add_step, create, delete, delete_for_collection, detach_orphans, duplicate, find,
     modify, move_endpoint, move_step, remove_endpoint, remove_step, rename,

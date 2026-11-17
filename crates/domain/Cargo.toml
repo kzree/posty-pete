@@ -11,6 +11,7 @@ test-support = []
 anyhow.workspace = true
 bytes = "1.9"
 chrono.workspace = true
+csv = "1.4"
 directories = "6"
 encoding_rs = "0.8"
 futures.workspace = true
