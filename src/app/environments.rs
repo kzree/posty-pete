@@ -9,7 +9,10 @@ use gpui::{App, Context, Window};
 use uuid::Uuid;
 
 use super::{Workspace, routes::AppRoute};
-use crate::environment_picker::{EnvironmentPicker, EnvironmentPickerAction};
+use crate::{
+    ui::environment_picker::{EnvironmentPicker, EnvironmentPickerAction},
+    window_title_bar::TRAILING_MAX_WIDTH,
+};
 
 impl Workspace {
     /// `None` = no environment.
@@ -210,6 +213,7 @@ impl Workspace {
         let menu = self.environment_menu(scope, cx)?;
         Some(EnvironmentPicker::new(
             menu,
+            TRAILING_MAX_WIDTH,
             cx.listener(move |this, action, window, cx| {
                 this.on_environment_picker_action(scope, *action, window, cx)
             }),

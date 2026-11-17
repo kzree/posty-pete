@@ -204,6 +204,14 @@ impl Collection {
         paths
     }
 
+    /// Every saved request in tree order, with the path of the collection or
+    /// folder holding it, like "API / Users".
+    pub fn request_paths(&self) -> Vec<(&SavedRequest, String)> {
+        let mut paths = Vec::new();
+        collect_request_paths(&self.items, &self.name, &mut paths);
+        paths
+    }
+
     /// The folders from the root down to the one holding `id`; empty if `id`
     /// is at the root, `None` if it isn't in this collection.
     pub fn ancestors(&self, id: Uuid) -> Option<Vec<Uuid>> {
@@ -289,6 +297,21 @@ fn collect_folder_paths(items: &[Item], prefix: &str, paths: &mut Vec<(Option<Uu
             let path = format!("{prefix} / {}", folder.name);
             paths.push((Some(folder.id), path.clone()));
             collect_folder_paths(&folder.items, &path, paths);
+        }
+    }
+}
+
+fn collect_request_paths<'a>(
+    items: &'a [Item],
+    prefix: &str,
+    paths: &mut Vec<(&'a SavedRequest, String)>,
+) {
+    for item in items {
+        match item {
+            Item::Request(saved) => paths.push((saved, prefix.to_string())),
+            Item::Folder(folder) => {
+                collect_request_paths(&folder.items, &format!("{prefix} / {}", folder.name), paths)
+            }
         }
     }
 }
@@ -600,6 +623,29 @@ mod tests {
             "example.com/changed"
         );
         assert!(f.collection.find_request_mut(f.outer).is_none());
+    }
+
+    #[test]
+    fn request_paths_list_requests_in_tree_order() {
+        let mut f = fixture();
+        let last = SavedRequest::new("Last", Request::default());
+        let last_id = last.id;
+        assert!(f.collection.add_item(None, Item::Request(last)));
+
+        let paths: Vec<_> = f
+            .collection
+            .request_paths()
+            .into_iter()
+            .map(|(saved, path)| (saved.id, path))
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                (f.root_request, "API".to_string()),
+                (f.deep_request, "API / Outer / Inner".to_string()),
+                (last_id, "API".to_string()),
+            ]
+        );
     }
 
     #[test]

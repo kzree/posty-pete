@@ -114,16 +114,27 @@ impl Workspace {
     }
 
     /// Saves the collection and shared environment variables and auth edits
-    /// still waiting for their save delay. Returns whether there were any.
+    /// and test suite edits still waiting for their save delay. Returns
+    /// whether there were any.
     pub(super) fn flush_pending_edits(&mut self, cx: &mut Context<Self>) -> bool {
+        let suite = self
+            .test_suite_view
+            .update(cx, |view, _| view.take_pending());
         let (pending, auth) = self.collection_view.update(cx, |view, cx| {
             (view.take_pending_variables(cx), view.take_pending_auth(cx))
         });
         let (shared, shared_auth) = self.shared_environments_view.update(cx, |view, cx| {
             (view.take_pending_variables(cx), view.take_pending_auth(cx))
         });
-        let flushed =
-            !pending.is_empty() || !auth.is_empty() || shared.is_some() || shared_auth.is_some();
+        let flushed = !pending.is_empty()
+            || !auth.is_empty()
+            || shared.is_some()
+            || shared_auth.is_some()
+            || suite.is_some();
+        if let Some(suite) = suite {
+            self.test_suites
+                .update(cx, |suites, cx| suites.replace(suite, cx));
+        }
         for (target, variables) in pending {
             self.save_variables(target, variables, cx);
         }

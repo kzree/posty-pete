@@ -216,7 +216,7 @@ impl Workspace {
         });
         let collection_view = cx.new(|cx| CollectionView::new(window, cx));
         let shared_environments_view = cx.new(|cx| SharedEnvironmentsView::new(window, cx));
-        let test_suite_view = cx.new(|_| TestSuiteView::new());
+        let test_suite_view = cx.new(|cx| TestSuiteView::new(window, cx));
         let settings_page = cx.new(|cx| SettingsPage::new(window, cx));
         let loading_bar = cx.new(|_| LoadingBar::default());
         let history = cx.new(History::new);

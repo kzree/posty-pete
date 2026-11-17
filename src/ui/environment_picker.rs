@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui::{Anchor, App, IntoElement, RenderOnce, Styled, Window, px};
+use gpui::{Anchor, App, IntoElement, Rems, RenderOnce, Styled, Window, px};
 use gpui_component::{
     Sizable,
     button::{Button, ButtonVariants},
@@ -9,8 +9,6 @@ use gpui_component::{
 use uuid::Uuid;
 
 use domain::environment_menu::{EnvironmentChoice, EnvironmentMenu, EnvironmentMenuItem};
-
-use crate::window_title_bar::TRAILING_MAX_WIDTH;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnvironmentPickerAction {
@@ -23,20 +21,23 @@ pub enum EnvironmentPickerAction {
 
 type ActionHandler = Rc<dyn Fn(&EnvironmentPickerAction, &mut Window, &mut App)>;
 
-/// The title bar's environment dropdown.
+/// An environment dropdown, as in the title bar.
 #[derive(IntoElement)]
 pub struct EnvironmentPicker {
     menu: EnvironmentMenu,
+    max_width: Rems,
     on_action: ActionHandler,
 }
 
 impl EnvironmentPicker {
     pub fn new(
         menu: EnvironmentMenu,
+        max_width: Rems,
         on_action: impl Fn(&EnvironmentPickerAction, &mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
             menu,
+            max_width,
             on_action: Rc::new(on_action),
         }
     }
@@ -76,7 +77,7 @@ impl RenderOnce for EnvironmentPicker {
             .small()
             .label(self.menu.label.clone())
             .dropdown_caret(true)
-            .max_w(TRAILING_MAX_WIDTH)
+            .max_w(self.max_width)
             .accessibility_label(format!("Environment: {}", self.menu.label))
             .tooltip(self.menu.tooltip)
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu: PopupMenu, _, _| {

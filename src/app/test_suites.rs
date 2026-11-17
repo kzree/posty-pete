@@ -1,12 +1,12 @@
 use domain::{recents::Recent, test_suite::SuiteType};
-use gpui::{Context, SharedString, Window};
+use gpui::{Context, Window};
 use uuid::Uuid;
 
 use super::{Workspace, routes::AppRoute, show_error};
 use crate::{
     collections::LoadState,
     sidebar::tests_panel::TestsPanelEvent,
-    test_suite_view::{Shown, TestSuiteViewEvent},
+    test_suite_view::{Shown, ShownSuite, TestSuiteViewEvent},
     test_suites::TestSuitesEvent,
 };
 
@@ -35,7 +35,7 @@ impl Workspace {
         if !self.route_exists(self.current_route(), cx) {
             self.replace_route(self.editor_route(), window, cx);
         } else {
-            self.refresh_test_suite_view(cx);
+            self.refresh_test_suite_view(window, cx);
             self.sync_library_selection(window, cx);
             self.sync_window_title(window, cx);
         }
@@ -48,6 +48,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The page's unsaved edits would otherwise overwrite the panel's.
+        self.flush_pending_edits(cx);
         match event {
             TestsPanelEvent::Create {
                 suite_type,
@@ -73,6 +75,18 @@ impl Workspace {
     ) {
         match event {
             TestSuiteViewEvent::Back => self.go_back_or_to_editor(window, cx),
+            TestSuiteViewEvent::Changed(suite) => self
+                .test_suites
+                .update(cx, |suites, cx| suites.replace(suite.clone(), cx)),
+            TestSuiteViewEvent::OpenRequest(request) => {
+                self.open_saved_request(request.collection_id, request.request_id, window, cx)
+            }
+            TestSuiteViewEvent::ManageEnvironments(collection_id) => {
+                self.open_environments(*collection_id, None, window, cx)
+            }
+            TestSuiteViewEvent::ManageSharedEnvironments(id) => {
+                self.open_shared_environments(*id, window, cx)
+            }
         }
     }
 
@@ -103,27 +117,38 @@ impl Workspace {
         self.record_recent(Recent::TestSuite { id }, cx);
     }
 
-    pub(super) fn show_test_suite(&mut self, id: Uuid, cx: &mut Context<Self>) {
+    pub(super) fn show_test_suite(
+        &mut self,
+        id: Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let suites = self.test_suites.read(cx);
         let shown = match suites.shared(id) {
             Some(suite) => {
-                let collection = suite
+                let collections = self.collections.read(cx).all().to_vec();
+                let active_environment = suite
                     .collection_id
-                    .and_then(|id| self.collections.read(cx).get(id))
-                    .map(|collection| SharedString::from(collection.name.clone()));
-                Shown::Suite { suite, collection }
+                    .and_then(|id| collections.iter().find(|c| c.id == id))
+                    .and_then(|collection| self.environments.active_environment(collection));
+                Shown::Suite(ShownSuite {
+                    suite,
+                    collections,
+                    shared: self.shared_environments.read(cx).all().to_vec(),
+                    active_environment,
+                })
             }
             None if suites.load_state() == LoadState::Loading => Shown::Loading,
             None => Shown::Missing,
         };
         self.test_suite_view
-            .update(cx, |view, cx| view.show(id, shown, cx));
+            .update(cx, |view, cx| view.show(id, shown, window, cx));
     }
 
     /// Brings the suite page in line with the stored suites and collections.
-    pub(super) fn refresh_test_suite_view(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn refresh_test_suite_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(id) = self.test_suite_view.read(cx).id() {
-            self.show_test_suite(id, cx);
+            self.show_test_suite(id, window, cx);
         }
     }
 

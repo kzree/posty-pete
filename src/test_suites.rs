@@ -160,6 +160,24 @@ impl TestSuites {
         Some(copy)
     }
 
+    /// Stores an edited copy of a suite in place of the one with its id.
+    /// Does nothing if that suite is gone or unchanged.
+    pub fn replace(&mut self, suite: Arc<TestSuite>, cx: &mut Context<Self>) {
+        let Some(stored) = self.suites.iter_mut().find(|s| s.id == suite.id) else {
+            return;
+        };
+        if **stored == *suite {
+            return;
+        }
+        let renamed = stored.name != suite.name;
+        let id = suite.id;
+        *stored = suite;
+        if renamed {
+            self.sort();
+        }
+        self.changed(id, cx);
+    }
+
     pub fn delete(&mut self, id: Uuid, cx: &mut Context<Self>) {
         if test_suite::delete(&mut self.suites, id) {
             self.deleted(&[id], cx);
@@ -368,6 +386,30 @@ mod tests {
             reloaded.read_with(cx, |s, _| s.get(id).unwrap().collection_id),
             Some(collection_id)
         );
+    }
+
+    #[gpui::test]
+    fn replace_saves_an_edited_suite_and_ignores_missing_ones(cx: &mut TestAppContext) {
+        let dir = TempDir::new();
+        let (first, second) = (suite("A", None), suite("B", None));
+        store(dir.path()).save(&first).unwrap();
+        store(dir.path()).save(&second).unwrap();
+        let suites = open(dir.path(), cx);
+        cx.run_until_parked();
+
+        let renamed = TestSuite {
+            name: "C".into(),
+            ..first.clone()
+        };
+        suites.update(cx, |suites, cx| {
+            suites.replace(Arc::new(renamed.clone()), cx);
+            suites.replace(Arc::new(suite("Gone", None)), cx);
+        });
+        cx.run_until_parked();
+
+        assert_eq!(names(&suites, cx), ["B", "C"]);
+        assert!(store(dir.path()).load_all().unwrap().contains(&renamed));
+        assert_eq!(file_names(dir.path()).len(), 2);
     }
 
     #[gpui::test]

@@ -285,7 +285,7 @@ impl Workspace {
             }
             AppRoute::Collection(id) => self.show_collection(id, window, cx),
             AppRoute::SharedEnvironments => self.refresh_shared_environments_view(window, cx),
-            AppRoute::TestSuite(id) => self.show_test_suite(id, cx),
+            AppRoute::TestSuite(id) => self.show_test_suite(id, window, cx),
             AppRoute::Settings => {}
         }
         self.sync_library_selection(window, cx);

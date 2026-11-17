@@ -8,7 +8,6 @@ mod assets;
 mod collection_view;
 mod collections;
 mod command_palette;
-mod environment_picker;
 mod history;
 mod import_dialog;
 mod menus;

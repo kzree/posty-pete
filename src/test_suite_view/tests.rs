@@ -1,0 +1,350 @@
+use std::{cell::RefCell, rc::Rc};
+
+use domain::{
+    collection::{Folder, Item, SavedRequest},
+    request::{HttpMethod, Request},
+    test_suite::{ApiSuite, ReferenceProblem, Step},
+};
+use gpui::{TestAppContext, VisualTestContext};
+
+use super::{steps::step_rows, *};
+use crate::test_support::{open_view, type_into};
+
+struct Fixture {
+    collection: Arc<Collection>,
+    other: Arc<Collection>,
+    /// In the folder Users.
+    get_user: RequestRef,
+    health: RequestRef,
+    ping: RequestRef,
+    staging: Uuid,
+    production: Uuid,
+}
+
+fn fixture() -> Fixture {
+    let mut api = Collection::new("API");
+    let folder = Folder::new("Users");
+    let folder_id = folder.id;
+    let get_user = SavedRequest::new(
+        "Get user",
+        Request {
+            method: HttpMethod::Post,
+            ..Request::default()
+        },
+    );
+    let health = SavedRequest::new("Health", Request::default());
+    let reference = |collection: &Collection, saved: &SavedRequest| RequestRef {
+        collection_id: collection.id,
+        request_id: saved.id,
+    };
+    let (get_user_ref, health_ref) = (reference(&api, &get_user), reference(&api, &health));
+    api.add_item(None, Item::Folder(folder));
+    api.add_item(Some(folder_id), Item::Request(get_user));
+    api.add_item(None, Item::Request(health));
+    let (staging, production) = (Environment::new("Staging"), Environment::new("Production"));
+    let (staging_id, production_id) = (staging.id, production.id);
+    api.environments = vec![staging, production];
+    let mut other = Collection::new("Other");
+    let ping = SavedRequest::new("Ping", Request::default());
+    let ping_ref = reference(&other, &ping);
+    other.add_item(None, Item::Request(ping));
+    Fixture {
+        collection: Arc::new(api),
+        other: Arc::new(other),
+        get_user: get_user_ref,
+        health: health_ref,
+        ping: ping_ref,
+        staging: staging_id,
+        production: production_id,
+    }
+}
+
+fn api_suite(collection_id: Option<Uuid>, steps: Vec<Step>) -> TestSuite {
+    TestSuite::new(
+        "Smoke",
+        collection_id,
+        SuiteKind::Api(ApiSuite {
+            steps,
+            ..ApiSuite::default()
+        }),
+    )
+}
+
+fn shown(f: &Fixture, suite: &TestSuite, active: Option<Uuid>) -> Shown {
+    Shown::Suite(ShownSuite {
+        suite: Arc::new(suite.clone()),
+        collections: vec![f.collection.clone(), f.other.clone()],
+        shared: Vec::new(),
+        active_environment: active,
+    })
+}
+
+#[test]
+fn chosen_environment_falls_back_to_the_active_one() {
+    let f = fixture();
+    let c = &f.collection;
+    assert_eq!(
+        chosen_environment(c, None, Some(f.staging)),
+        Some(f.staging)
+    );
+    assert_eq!(chosen_environment(c, None, None), None);
+    assert_eq!(
+        chosen_environment(c, Some(Some(f.production)), Some(f.staging)),
+        Some(f.production)
+    );
+    assert_eq!(chosen_environment(c, Some(None), Some(f.staging)), None);
+    assert_eq!(
+        chosen_environment(c, Some(Some(Uuid::new_v4())), Some(f.staging)),
+        Some(f.staging)
+    );
+    assert_eq!(chosen_environment(c, None, Some(Uuid::new_v4())), None);
+}
+
+#[test]
+fn step_rows_show_names_locations_and_broken_references() {
+    let f = fixture();
+    let mut renamed = Step::new(f.health);
+    renamed.name = Some("Is it up?".into());
+    renamed.enabled = false;
+    let deleted = RequestRef {
+        request_id: Uuid::new_v4(),
+        ..f.health
+    };
+    let suite = api_suite(
+        Some(f.collection.id),
+        vec![
+            Step::new(f.get_user),
+            renamed,
+            Step::new(f.ping),
+            Step::new(deleted),
+        ],
+    );
+    let rows = step_rows(&suite, &[f.collection.clone(), f.other.clone()]);
+    let summary: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            (
+                row.name.to_string(),
+                row.method,
+                row.location.as_ref().map(|l| l.to_string()),
+                row.enabled,
+                row.problem,
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            (
+                "Get user".into(),
+                Some(HttpMethod::Post),
+                Some("API / Users".into()),
+                true,
+                None
+            ),
+            (
+                "Is it up?".into(),
+                Some(HttpMethod::Get),
+                Some("API".into()),
+                false,
+                None
+            ),
+            (
+                "Ping".into(),
+                Some(HttpMethod::Get),
+                Some("Other".into()),
+                true,
+                Some(ReferenceProblem::OtherCollection)
+            ),
+            (
+                "Deleted request".into(),
+                None,
+                None,
+                true,
+                Some(ReferenceProblem::Missing)
+            ),
+        ]
+    );
+}
+
+type Events = Rc<RefCell<Vec<Arc<TestSuite>>>>;
+
+fn open<'a>(
+    f: &Fixture,
+    suite: &TestSuite,
+    cx: &'a mut TestAppContext,
+) -> (Entity<TestSuiteView>, Events, &'a mut VisualTestContext) {
+    let (view, cx) = open_view(cx, TestSuiteView::new);
+    let events = Events::default();
+    let sink = events.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event: &TestSuiteViewEvent, _| {
+            if let TestSuiteViewEvent::Changed(suite) = event {
+                sink.borrow_mut().push(suite.clone());
+            }
+        })
+        .detach()
+    });
+    let shown = shown(f, suite, Some(f.staging));
+    view.update_in(cx, |view, window, cx| {
+        view.show(suite.id, shown, window, cx)
+    });
+    cx.run_until_parked();
+    (view, events, cx)
+}
+
+fn steps(suite: &TestSuite) -> Vec<(RequestRef, Option<String>, bool)> {
+    let SuiteKind::Api(api) = &suite.kind else {
+        unreachable!()
+    };
+    api.steps
+        .iter()
+        .map(|step| (step.request, step.name.clone(), step.enabled))
+        .collect()
+}
+
+#[gpui::test]
+fn step_edits_are_emitted_right_away(cx: &mut TestAppContext) {
+    let f = fixture();
+    let suite = api_suite(Some(f.collection.id), Vec::new());
+    let (view, events, cx) = open(&f, &suite, cx);
+
+    view.update(cx, |view, cx| {
+        view.add_step(f.health, cx);
+        view.add_step(f.get_user, cx);
+    });
+    assert_eq!(events.borrow().len(), 2);
+    let added = events.borrow().last().unwrap().clone();
+    assert_eq!(
+        steps(&added),
+        [(f.health, None, true), (f.get_user, None, true)]
+    );
+
+    let SuiteKind::Api(api) = &added.kind else {
+        unreachable!()
+    };
+    let (first, second) = (api.steps[0].id, api.steps[1].id);
+    view.update(cx, |view, cx| {
+        view.move_step(second, 0, cx);
+        view.set_step_enabled(first, false, cx);
+        view.rename_step(first, "Health", cx);
+        view.rename_step(second, "Fetch", cx);
+        view.set_step_request(first, f.ping, cx);
+    });
+    let last = events.borrow().last().unwrap().clone();
+    assert_eq!(
+        steps(&last),
+        [
+            (f.get_user, Some("Fetch".into()), true),
+            (f.ping, None, false)
+        ]
+    );
+    // Renaming "Health" to its request's name changed nothing.
+    assert_eq!(events.borrow().len(), 6);
+
+    view.update(cx, |view, cx| {
+        view.duplicate_step(second, cx);
+        view.remove_step(first, cx);
+    });
+    let last = events.borrow().last().unwrap().clone();
+    assert_eq!(steps(&last).len(), 2);
+    assert!(view.update(cx, |view, _| view.take_pending()).is_none());
+}
+
+#[gpui::test]
+fn the_name_saves_after_typing_pauses(cx: &mut TestAppContext) {
+    let f = fixture();
+    let suite = api_suite(None, Vec::new());
+    let (view, events, cx) = open(&f, &suite, cx);
+    let input = view.read_with(cx, |view, _| view.name.clone());
+
+    type_into(&input, "  Checkout ", cx);
+    cx.executor().advance_clock(SAVE_DELAY / 2);
+    cx.run_until_parked();
+    assert!(events.borrow().is_empty());
+
+    // A reload of the old suite doesn't undo the typing.
+    let stale = shown(&f, &suite, None);
+    view.update_in(cx, |view, window, cx| {
+        view.show(suite.id, stale, window, cx)
+    });
+    cx.executor().advance_clock(SAVE_DELAY);
+    cx.run_until_parked();
+    let names: Vec<_> = events.borrow().iter().map(|s| s.name.clone()).collect();
+    assert_eq!(names, ["Checkout"]);
+    assert_eq!(input.read_with(cx, |input, _| input.value()), "  Checkout ");
+}
+
+#[gpui::test]
+fn switching_suite_emits_the_pending_name(cx: &mut TestAppContext) {
+    let f = fixture();
+    let suite = api_suite(None, Vec::new());
+    let (view, events, cx) = open(&f, &suite, cx);
+    let input = view.read_with(cx, |view, _| view.name.clone());
+    type_into(&input, "Renamed", cx);
+
+    let next = api_suite(None, Vec::new());
+    let shown = shown(&f, &next, None);
+    view.update_in(cx, |view, window, cx| view.show(next.id, shown, window, cx));
+
+    let emitted: Vec<_> = events
+        .borrow()
+        .iter()
+        .map(|s| (s.id, s.name.clone()))
+        .collect();
+    assert_eq!(emitted, [(suite.id, "Renamed".to_string())]);
+    assert_eq!(input.read_with(cx, |input, _| input.value()), "Smoke");
+}
+
+#[gpui::test]
+fn collection_suites_run_with_the_chosen_environment(cx: &mut TestAppContext) {
+    let f = fixture();
+    let suite = api_suite(Some(f.collection.id), Vec::new());
+    let (view, _, cx) = open(&f, &suite, cx);
+    let environment = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| view.environment_override())
+            .map(|o| o.environment_id)
+    };
+
+    assert_eq!(environment(cx), Some(Some(f.staging)));
+    view.update(cx, |view, cx| {
+        view.choose_environment(Some(f.production), cx)
+    });
+    assert_eq!(environment(cx), Some(Some(f.production)));
+    view.update(cx, |view, cx| view.choose_environment(None, cx));
+    assert_eq!(environment(cx), Some(None));
+
+    let standalone = api_suite(None, Vec::new());
+    let shown = shown(&f, &standalone, None);
+    view.update_in(cx, |view, window, cx| {
+        view.show(standalone.id, shown, window, cx)
+    });
+    assert_eq!(environment(cx), None);
+}
+
+#[gpui::test]
+fn a_reload_while_typing_keeps_only_the_typed_name(cx: &mut TestAppContext) {
+    let f = fixture();
+    let suite = api_suite(Some(f.collection.id), Vec::new());
+    let (view, events, cx) = open(&f, &suite, cx);
+    let input = view.read_with(cx, |view, _| view.name.clone());
+    type_into(&input, "Checkout", cx);
+
+    let detached = TestSuite {
+        collection_id: None,
+        ..suite.clone()
+    };
+    let shown = shown(&f, &detached, None);
+    view.update_in(cx, |view, window, cx| {
+        view.show(suite.id, shown, window, cx)
+    });
+    cx.executor().advance_clock(SAVE_DELAY);
+    cx.run_until_parked();
+
+    let emitted: Vec<_> = events
+        .borrow()
+        .iter()
+        .map(|s| (s.name.clone(), s.collection_id))
+        .collect();
+    assert_eq!(emitted, [("Checkout".to_string(), None)]);
+}

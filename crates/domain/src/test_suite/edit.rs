@@ -157,6 +157,92 @@ pub fn move_step(suites: &mut [Arc<TestSuite>], suite_id: Uuid, step_id: Uuid, t
     })
 }
 
+/// Runs `f` on the step, copying the suite first if it's shared. Returns
+/// what `f` returns, or `false` if there's no such step.
+pub fn modify_step(
+    suites: &mut [Arc<TestSuite>],
+    suite_id: Uuid,
+    step_id: Uuid,
+    f: impl FnOnce(&mut Step) -> bool,
+) -> bool {
+    find_step(suites, suite_id, step_id).is_some()
+        && modify_steps(suites, suite_id, |steps| {
+            steps
+                .iter_mut()
+                .find(|step| step.id == step_id)
+                .is_some_and(f)
+        })
+}
+
+/// Sets the step's name; `None` shows the request's name. Returns `false`,
+/// changing (and copying) nothing, if there's no such step or the name is
+/// the same.
+pub fn rename_step(
+    suites: &mut [Arc<TestSuite>],
+    suite_id: Uuid,
+    step_id: Uuid,
+    name: Option<String>,
+) -> bool {
+    find_step(suites, suite_id, step_id).is_some_and(|step| step.name != name)
+        && modify_step(suites, suite_id, step_id, |step| {
+            step.name = name;
+            true
+        })
+}
+
+/// Returns `false`, changing (and copying) nothing, if there's no such step
+/// or it already is.
+pub fn set_step_enabled(
+    suites: &mut [Arc<TestSuite>],
+    suite_id: Uuid,
+    step_id: Uuid,
+    enabled: bool,
+) -> bool {
+    find_step(suites, suite_id, step_id).is_some_and(|step| step.enabled != enabled)
+        && modify_step(suites, suite_id, step_id, |step| {
+            step.enabled = enabled;
+            true
+        })
+}
+
+/// Points the step at another request, keeping its checks and extractions.
+/// Returns `false`, changing (and copying) nothing, if there's no such step
+/// or it already uses `request`.
+pub fn set_step_request(
+    suites: &mut [Arc<TestSuite>],
+    suite_id: Uuid,
+    step_id: Uuid,
+    request: RequestRef,
+) -> bool {
+    find_step(suites, suite_id, step_id).is_some_and(|step| step.request != request)
+        && modify_step(suites, suite_id, step_id, |step| {
+            step.request = request;
+            true
+        })
+}
+
+/// Inserts a copy of the step right after it, with a new id. Returns the
+/// copy's id, or `None` if there's no such step.
+pub fn duplicate_step(
+    suites: &mut [Arc<TestSuite>],
+    suite_id: Uuid,
+    step_id: Uuid,
+) -> Option<Uuid> {
+    let index = steps(suites, suite_id)?
+        .iter()
+        .position(|s| s.id == step_id)?;
+    let copy = Step {
+        id: Uuid::new_v4(),
+        ..steps(suites, suite_id)?[index].clone()
+    };
+    let id = copy.id;
+    modify_steps(suites, suite_id, |steps| {
+        steps.insert(index + 1, copy);
+        true
+    })
+    .then_some(id)
+}
+
 /// Appends an endpoint sending `request`, with weight 1. Returns its id, or
 /// `None`, changing (and copying) nothing, if there's no such load test.
 pub fn add_endpoint(
@@ -216,6 +302,10 @@ fn steps(suites: &[Arc<TestSuite>], suite_id: Uuid) -> Option<&[Step]> {
         SuiteKind::Api(api) => Some(&api.steps),
         SuiteKind::Load(_) => None,
     }
+}
+
+fn find_step(suites: &[Arc<TestSuite>], suite_id: Uuid, step_id: Uuid) -> Option<&Step> {
+    steps(suites, suite_id)?.iter().find(|s| s.id == step_id)
 }
 
 fn endpoints(suites: &[Arc<TestSuite>], suite_id: Uuid) -> Option<&[LoadEndpoint]> {
@@ -585,5 +675,85 @@ mod tests {
         assert_eq!(suites[1].id, other);
         assert_eq!(step_ids(&[shared], id).len(), 3);
         assert_eq!(step_ids(&suites, id).len(), 4);
+    }
+
+    #[test]
+    fn rename_step_sets_or_clears_the_name() {
+        let (mut suites, id, steps) = with_steps();
+        assert!(rename_step(&mut suites, id, steps[1], Some("Login".into())));
+        assert!(!rename_step(
+            &mut suites,
+            id,
+            steps[1],
+            Some("Login".into())
+        ));
+        assert_eq!(
+            find_step(&suites, id, steps[1]).unwrap().name.as_deref(),
+            Some("Login")
+        );
+        assert!(rename_step(&mut suites, id, steps[1], None));
+        assert_eq!(find_step(&suites, id, steps[1]).unwrap().name, None);
+        assert!(!rename_step(&mut suites, id, Uuid::new_v4(), None));
+    }
+
+    #[test]
+    fn set_step_enabled_only_when_it_changes() {
+        let (mut suites, id, steps) = with_steps();
+        assert!(!set_step_enabled(&mut suites, id, steps[0], true));
+        assert!(set_step_enabled(&mut suites, id, steps[0], false));
+        assert!(!find_step(&suites, id, steps[0]).unwrap().enabled);
+        assert!(find_step(&suites, id, steps[1]).unwrap().enabled);
+    }
+
+    #[test]
+    fn set_step_request_repoints_and_keeps_the_rest() {
+        let (mut suites, id, steps) = with_steps();
+        rename_step(&mut suites, id, steps[2], Some("Kept".into()));
+        let request = request_ref();
+        assert!(set_step_request(&mut suites, id, steps[2], request));
+        assert!(!set_step_request(&mut suites, id, steps[2], request));
+        let step = find_step(&suites, id, steps[2]).unwrap();
+        assert_eq!(
+            (step.request, step.name.as_deref()),
+            (request, Some("Kept"))
+        );
+    }
+
+    #[test]
+    fn duplicate_step_inserts_a_copy_after_it() {
+        let (mut suites, id, steps) = with_steps();
+        set_step_enabled(&mut suites, id, steps[0], false);
+        let copy = duplicate_step(&mut suites, id, steps[0]).unwrap();
+        assert_eq!(step_ids(&suites, id), [steps[0], copy, steps[1], steps[2]]);
+        let (original, duplicate) = (
+            find_step(&suites, id, steps[0]).unwrap(),
+            find_step(&suites, id, copy).unwrap(),
+        );
+        assert_eq!(
+            Step {
+                id: original.id,
+                ..duplicate.clone()
+            },
+            *original
+        );
+        assert_eq!(duplicate_step(&mut suites, id, Uuid::new_v4()), None);
+    }
+
+    #[test]
+    fn step_edits_leave_other_suites_shared() {
+        let (mut suites, id, steps) = with_steps();
+        let other = create(&mut suites, SuiteType::Api, None);
+        let before = suites.iter().find(|s| s.id == other).unwrap().clone();
+        rename_step(&mut suites, id, steps[0], Some("A".into()));
+        assert!(Arc::ptr_eq(
+            &before,
+            suites.iter().find(|s| s.id == other).unwrap()
+        ));
+        let shared = suites.iter().find(|s| s.id == id).unwrap().clone();
+        assert!(!rename_step(&mut suites, id, steps[0], Some("A".into())));
+        assert!(Arc::ptr_eq(
+            &shared,
+            suites.iter().find(|s| s.id == id).unwrap()
+        ));
     }
 }

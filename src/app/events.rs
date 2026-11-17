@@ -162,7 +162,7 @@ impl Workspace {
             self.sync_editor_name(window, cx);
         }
         self.refresh_collection_view(window, cx);
-        self.refresh_test_suite_view(cx);
+        self.refresh_test_suite_view(window, cx);
         self.refresh_shared_environments_view(window, cx);
         self.refresh_library_environments(window, cx);
         self.refresh_tests_panel(window, cx);
