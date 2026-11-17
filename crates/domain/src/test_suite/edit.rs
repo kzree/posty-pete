@@ -1,0 +1,549 @@
+use std::sync::Arc;
+
+use uuid::Uuid;
+
+use super::{LoadEndpoint, RequestRef, Step, SuiteKind, SuiteType, TestSuite};
+use crate::environment::unique_name;
+
+pub fn find(suites: &[Arc<TestSuite>], id: Uuid) -> Option<&TestSuite> {
+    suites
+        .iter()
+        .find(|suite| suite.id == id)
+        .map(|suite| &**suite)
+}
+
+/// Runs `f` on the suite, copying it first if it's shared. Returns what `f`
+/// returns, or `false` if there's no such suite.
+pub fn modify(
+    suites: &mut [Arc<TestSuite>],
+    id: Uuid,
+    f: impl FnOnce(&mut TestSuite) -> bool,
+) -> bool {
+    suites
+        .iter_mut()
+        .find(|suite| suite.id == id)
+        .is_some_and(|suite| f(Arc::make_mut(suite)))
+}
+
+/// Adds an empty suite in the collection, or standalone for `None`, named
+/// "New API test suite" or "New load test", numbered if another suite in the
+/// same group has that name. Returns its id.
+pub fn create(
+    suites: &mut Vec<Arc<TestSuite>>,
+    suite_type: SuiteType,
+    collection_id: Option<Uuid>,
+) -> Uuid {
+    let names = suites
+        .iter()
+        .filter(|suite| suite.collection_id == collection_id)
+        .map(|suite| suite.name.as_str());
+    let name = unique_name(suite_type.new_name(), names);
+    let suite = TestSuite::new(name, collection_id, SuiteKind::new(suite_type));
+    let id = suite.id;
+    suites.push(Arc::new(suite));
+    id
+}
+
+/// Returns `false`, changing (and copying) nothing, if there's no such suite
+/// or the name is the same.
+pub fn rename(suites: &mut [Arc<TestSuite>], id: Uuid, name: impl Into<String>) -> bool {
+    let name = name.into();
+    find(suites, id).is_some_and(|suite| suite.name != name)
+        && modify(suites, id, |suite| {
+            suite.name = name;
+            true
+        })
+}
+
+/// Inserts a copy of the suite right after it, named "<name> (Copy)", with
+/// new ids for it and its steps or endpoints. Returns the copy's id, or
+/// `None` if there's no such suite.
+pub fn duplicate(suites: &mut Vec<Arc<TestSuite>>, id: Uuid) -> Option<Uuid> {
+    let index = suites.iter().position(|suite| suite.id == id)?;
+    let original = &suites[index];
+    let mut copy = TestSuite {
+        name: format!("{} (Copy)", original.name),
+        ..TestSuite::new("", original.collection_id, original.kind.clone())
+    };
+    match &mut copy.kind {
+        SuiteKind::Api(api) => api.steps.iter_mut().for_each(|s| s.id = Uuid::new_v4()),
+        SuiteKind::Load(load) => load
+            .endpoints
+            .iter_mut()
+            .for_each(|e| e.id = Uuid::new_v4()),
+    }
+    let copy_id = copy.id;
+    suites.insert(index + 1, Arc::new(copy));
+    Some(copy_id)
+}
+
+/// Returns `false` if there's no such suite.
+pub fn delete(suites: &mut Vec<Arc<TestSuite>>, id: Uuid) -> bool {
+    let before = suites.len();
+    suites.retain(|suite| suite.id != id);
+    suites.len() != before
+}
+
+/// Deletes the collection's suites, for when the collection is deleted.
+/// Returns their ids.
+pub fn delete_for_collection(suites: &mut Vec<Arc<TestSuite>>, collection_id: Uuid) -> Vec<Uuid> {
+    let mut deleted = Vec::new();
+    suites.retain(|suite| {
+        let keep = suite.collection_id != Some(collection_id);
+        if !keep {
+            deleted.push(suite.id);
+        }
+        keep
+    });
+    deleted
+}
+
+/// Appends a step running `request`. Returns its id, or `None`, changing
+/// (and copying) nothing, if there's no such API suite.
+pub fn add_step(
+    suites: &mut [Arc<TestSuite>],
+    suite_id: Uuid,
+    request: RequestRef,
+) -> Option<Uuid> {
+    steps(suites, suite_id)?;
+    let step = Step::new(request);
+    let id = step.id;
+    modify_steps(suites, suite_id, |steps| {
+        steps.push(step);
+        true
+    })
+    .then_some(id)
+}
+
+/// Returns `false`, changing (and copying) nothing, if there's no such step.
+pub fn remove_step(suites: &mut [Arc<TestSuite>], suite_id: Uuid, step_id: Uuid) -> bool {
+    let index =
+        steps(suites, suite_id).and_then(|steps| steps.iter().position(|s| s.id == step_id));
+    index.is_some_and(|index| {
+        modify_steps(suites, suite_id, |steps| {
+            steps.remove(index);
+            true
+        })
+    })
+}
+
+/// Moves the step to index `to` of the reordered list. Returns `false`,
+/// changing (and copying) nothing, if there's no such step, `to` is out of
+/// range or it's already there.
+pub fn move_step(suites: &mut [Arc<TestSuite>], suite_id: Uuid, step_id: Uuid, to: usize) -> bool {
+    let from = steps(suites, suite_id).and_then(|steps| move_from(steps, |s| s.id, step_id, to));
+    from.is_some_and(|from| {
+        modify_steps(suites, suite_id, |steps| {
+            let step = steps.remove(from);
+            steps.insert(to, step);
+            true
+        })
+    })
+}
+
+/// Appends an endpoint sending `request`, with weight 1. Returns its id, or
+/// `None`, changing (and copying) nothing, if there's no such load test.
+pub fn add_endpoint(
+    suites: &mut [Arc<TestSuite>],
+    suite_id: Uuid,
+    request: RequestRef,
+) -> Option<Uuid> {
+    endpoints(suites, suite_id)?;
+    let endpoint = LoadEndpoint::new(request);
+    let id = endpoint.id;
+    modify_endpoints(suites, suite_id, |endpoints| {
+        endpoints.push(endpoint);
+        true
+    })
+    .then_some(id)
+}
+
+/// Returns `false`, changing (and copying) nothing, if there's no such
+/// endpoint.
+pub fn remove_endpoint(suites: &mut [Arc<TestSuite>], suite_id: Uuid, endpoint_id: Uuid) -> bool {
+    let index = endpoints(suites, suite_id)
+        .and_then(|endpoints| endpoints.iter().position(|e| e.id == endpoint_id));
+    index.is_some_and(|index| {
+        modify_endpoints(suites, suite_id, |endpoints| {
+            endpoints.remove(index);
+            true
+        })
+    })
+}
+
+/// Moves the endpoint to index `to` of the reordered list; see [`move_step`].
+pub fn move_endpoint(
+    suites: &mut [Arc<TestSuite>],
+    suite_id: Uuid,
+    endpoint_id: Uuid,
+    to: usize,
+) -> bool {
+    let from = endpoints(suites, suite_id)
+        .and_then(|endpoints| move_from(endpoints, |e| e.id, endpoint_id, to));
+    from.is_some_and(|from| {
+        modify_endpoints(suites, suite_id, |endpoints| {
+            let endpoint = endpoints.remove(from);
+            endpoints.insert(to, endpoint);
+            true
+        })
+    })
+}
+
+/// The current index of `id` if moving it to `to` changes something.
+fn move_from<T>(items: &[T], id_of: impl Fn(&T) -> Uuid, id: Uuid, to: usize) -> Option<usize> {
+    let from = items.iter().position(|item| id_of(item) == id)?;
+    (to < items.len() && to != from).then_some(from)
+}
+
+fn steps(suites: &[Arc<TestSuite>], suite_id: Uuid) -> Option<&[Step]> {
+    match &find(suites, suite_id)?.kind {
+        SuiteKind::Api(api) => Some(&api.steps),
+        SuiteKind::Load(_) => None,
+    }
+}
+
+fn endpoints(suites: &[Arc<TestSuite>], suite_id: Uuid) -> Option<&[LoadEndpoint]> {
+    match &find(suites, suite_id)?.kind {
+        SuiteKind::Load(load) => Some(&load.endpoints),
+        SuiteKind::Api(_) => None,
+    }
+}
+
+fn modify_steps(
+    suites: &mut [Arc<TestSuite>],
+    suite_id: Uuid,
+    f: impl FnOnce(&mut Vec<Step>) -> bool,
+) -> bool {
+    modify(suites, suite_id, |suite| match &mut suite.kind {
+        SuiteKind::Api(api) => f(&mut api.steps),
+        SuiteKind::Load(_) => false,
+    })
+}
+
+fn modify_endpoints(
+    suites: &mut [Arc<TestSuite>],
+    suite_id: Uuid,
+    f: impl FnOnce(&mut Vec<LoadEndpoint>) -> bool,
+) -> bool {
+    modify(suites, suite_id, |suite| match &mut suite.kind {
+        SuiteKind::Load(load) => f(&mut load.endpoints),
+        SuiteKind::Api(_) => false,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_suite::{ApiSuite, LoadTest, Thresholds};
+
+    fn request_ref() -> RequestRef {
+        RequestRef {
+            collection_id: Uuid::new_v4(),
+            request_id: Uuid::new_v4(),
+        }
+    }
+
+    fn names(suites: &[Arc<TestSuite>]) -> Vec<&str> {
+        suites.iter().map(|suite| suite.name.as_str()).collect()
+    }
+
+    fn step_ids(suites: &[Arc<TestSuite>], suite_id: Uuid) -> Vec<Uuid> {
+        steps(suites, suite_id)
+            .unwrap()
+            .iter()
+            .map(|s| s.id)
+            .collect()
+    }
+
+    fn endpoint_ids(suites: &[Arc<TestSuite>], suite_id: Uuid) -> Vec<Uuid> {
+        endpoints(suites, suite_id)
+            .unwrap()
+            .iter()
+            .map(|e| e.id)
+            .collect()
+    }
+
+    /// An API suite with three steps, and their ids.
+    fn with_steps() -> (Vec<Arc<TestSuite>>, Uuid, Vec<Uuid>) {
+        let mut suites = Vec::new();
+        let id = create(&mut suites, SuiteType::Api, None);
+        let steps = (0..3)
+            .map(|_| add_step(&mut suites, id, request_ref()).unwrap())
+            .collect();
+        (suites, id, steps)
+    }
+
+    /// A load test with three endpoints, and their ids.
+    fn with_endpoints() -> (Vec<Arc<TestSuite>>, Uuid, Vec<Uuid>) {
+        let mut suites = Vec::new();
+        let id = create(&mut suites, SuiteType::Load, None);
+        let endpoints = (0..3)
+            .map(|_| add_endpoint(&mut suites, id, request_ref()).unwrap())
+            .collect();
+        (suites, id, endpoints)
+    }
+
+    #[test]
+    fn create_names_and_numbers_per_group() {
+        let mut suites = Vec::new();
+        let collection = Uuid::new_v4();
+        let api = create(&mut suites, SuiteType::Api, None);
+        create(&mut suites, SuiteType::Api, None);
+        create(&mut suites, SuiteType::Load, None);
+        let in_collection = create(&mut suites, SuiteType::Api, Some(collection));
+        let load_in_collection = create(&mut suites, SuiteType::Load, Some(collection));
+
+        assert_eq!(
+            names(&suites),
+            [
+                "New API test suite",
+                "New API test suite 2",
+                "New load test",
+                "New API test suite",
+                "New load test",
+            ]
+        );
+        let api = find(&suites, api).unwrap();
+        assert_eq!(
+            (api.collection_id, api.suite_type()),
+            (None, SuiteType::Api)
+        );
+        assert_eq!(api.kind, SuiteKind::Api(ApiSuite::default()));
+        let suite = find(&suites, in_collection).unwrap();
+        assert_eq!(suite.collection_id, Some(collection));
+        let load = find(&suites, load_in_collection).unwrap();
+        assert_eq!(load.kind, SuiteKind::Load(LoadTest::default()));
+    }
+
+    #[test]
+    fn rename_only_when_it_changes() {
+        let mut suites = Vec::new();
+        let id = create(&mut suites, SuiteType::Api, None);
+        let before = suites[0].clone();
+
+        assert!(!rename(&mut suites, id, "New API test suite"));
+        assert!(Arc::ptr_eq(&before, &suites[0]));
+        assert!(rename(&mut suites, id, "Smoke"));
+        assert_eq!(names(&suites), ["Smoke"]);
+        assert_eq!(before.name, "New API test suite");
+        assert!(!rename(&mut suites, Uuid::new_v4(), "Other"));
+    }
+
+    #[test]
+    fn duplicate_inserts_a_copy_with_new_ids() {
+        let (mut suites, id, steps) = with_steps();
+        rename(&mut suites, id, "Smoke");
+        let last = create(&mut suites, SuiteType::Load, None);
+
+        let copy = duplicate(&mut suites, id).unwrap();
+        assert_eq!(names(&suites), ["Smoke", "Smoke (Copy)", "New load test"]);
+        assert_eq!(suites[1].id, copy);
+        assert_eq!(suites[2].id, last);
+        assert_ne!(copy, id);
+        let copied = step_ids(&suites, copy);
+        assert_eq!(copied.len(), 3);
+        assert!(copied.iter().all(|step| !steps.contains(step)));
+        let requests = |id| {
+            find(&suites, id)
+                .unwrap()
+                .requests()
+                .into_iter()
+                .map(|(_, r)| r)
+        };
+        assert!(requests(id).eq(requests(copy)));
+
+        assert_eq!(duplicate(&mut suites, Uuid::new_v4()), None);
+    }
+
+    #[test]
+    fn duplicate_keeps_collection_and_load_settings() {
+        let collection = Uuid::new_v4();
+        let mut suites = Vec::new();
+        let id = create(&mut suites, SuiteType::Load, Some(collection));
+        let endpoint = add_endpoint(&mut suites, id, request_ref()).unwrap();
+        modify(&mut suites, id, |suite| {
+            let SuiteKind::Load(load) = &mut suite.kind else {
+                return false;
+            };
+            load.timeout_ms = Some(1_000);
+            load.endpoints[0].weight = 4;
+            load.endpoints[0].thresholds = Some(Thresholds::default());
+            true
+        });
+
+        let copy = duplicate(&mut suites, id).unwrap();
+        let (original, copy) = (find(&suites, id).unwrap(), find(&suites, copy).unwrap());
+        assert_eq!(copy.collection_id, Some(collection));
+        let (SuiteKind::Load(original), SuiteKind::Load(copied)) = (&original.kind, &copy.kind)
+        else {
+            panic!("expected load tests")
+        };
+        assert_ne!(copied.endpoints[0].id, endpoint);
+        let mut copied = copied.clone();
+        copied.endpoints[0].id = endpoint;
+        assert_eq!(&copied, original);
+    }
+
+    #[test]
+    fn delete_removes_only_it() {
+        let mut suites = Vec::new();
+        let deleted = create(&mut suites, SuiteType::Api, None);
+        let kept = create(&mut suites, SuiteType::Load, None);
+
+        assert!(delete(&mut suites, deleted));
+        assert!(!delete(&mut suites, deleted));
+        assert!(find(&suites, deleted).is_none());
+        assert!(find(&suites, kept).is_some());
+    }
+
+    #[test]
+    fn delete_for_collection_removes_its_suites() {
+        let (collection, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut suites = Vec::new();
+        let api = create(&mut suites, SuiteType::Api, Some(collection));
+        let standalone = create(&mut suites, SuiteType::Api, None);
+        let load = create(&mut suites, SuiteType::Load, Some(collection));
+        let elsewhere = create(&mut suites, SuiteType::Api, Some(other));
+
+        assert_eq!(delete_for_collection(&mut suites, collection), [api, load]);
+        let left: Vec<_> = suites.iter().map(|suite| suite.id).collect();
+        assert_eq!(left, [standalone, elsewhere]);
+        assert!(delete_for_collection(&mut suites, collection).is_empty());
+    }
+
+    #[test]
+    fn add_step_appends_an_enabled_step() {
+        let mut suites = Vec::new();
+        let id = create(&mut suites, SuiteType::Api, None);
+        let request = request_ref();
+        let first = add_step(&mut suites, id, request).unwrap();
+        let second = add_step(&mut suites, id, request_ref()).unwrap();
+
+        assert_eq!(step_ids(&suites, id), [first, second]);
+        let step = &steps(&suites, id).unwrap()[0];
+        assert_eq!(
+            *step,
+            Step {
+                id: first,
+                ..Step::new(request)
+            }
+        );
+        assert!(step.enabled);
+    }
+
+    #[test]
+    fn steps_only_go_in_api_suites() {
+        let mut suites = Vec::new();
+        let load = create(&mut suites, SuiteType::Load, None);
+        let before = suites[0].clone();
+
+        assert_eq!(add_step(&mut suites, load, request_ref()), None);
+        assert_eq!(add_step(&mut suites, Uuid::new_v4(), request_ref()), None);
+        assert!(!remove_step(&mut suites, load, Uuid::new_v4()));
+        assert!(!move_step(&mut suites, load, Uuid::new_v4(), 0));
+        assert!(Arc::ptr_eq(&before, &suites[0]));
+    }
+
+    #[test]
+    fn remove_step_removes_only_it() {
+        let (mut suites, id, steps) = with_steps();
+        assert!(remove_step(&mut suites, id, steps[1]));
+        assert_eq!(step_ids(&suites, id), [steps[0], steps[2]]);
+
+        let before = suites[0].clone();
+        assert!(!remove_step(&mut suites, id, steps[1]));
+        assert!(Arc::ptr_eq(&before, &suites[0]));
+    }
+
+    #[test]
+    fn move_step_reorders() {
+        let (mut suites, id, s) = with_steps();
+        assert!(move_step(&mut suites, id, s[0], 2));
+        assert_eq!(step_ids(&suites, id), [s[1], s[2], s[0]]);
+        assert!(move_step(&mut suites, id, s[0], 0));
+        assert_eq!(step_ids(&suites, id), [s[0], s[1], s[2]]);
+        assert!(move_step(&mut suites, id, s[2], 1));
+        assert_eq!(step_ids(&suites, id), [s[0], s[2], s[1]]);
+    }
+
+    #[test]
+    fn move_step_rejects_no_ops() {
+        let (mut suites, id, s) = with_steps();
+        let before = suites[0].clone();
+        assert!(!move_step(&mut suites, id, s[1], 1));
+        assert!(!move_step(&mut suites, id, s[1], 3));
+        assert!(!move_step(&mut suites, id, Uuid::new_v4(), 0));
+        assert!(Arc::ptr_eq(&before, &suites[0]));
+    }
+
+    #[test]
+    fn add_endpoint_appends_with_weight_one() {
+        let mut suites = Vec::new();
+        let id = create(&mut suites, SuiteType::Load, None);
+        let request = request_ref();
+        let first = add_endpoint(&mut suites, id, request).unwrap();
+        let second = add_endpoint(&mut suites, id, request_ref()).unwrap();
+
+        assert_eq!(endpoint_ids(&suites, id), [first, second]);
+        let endpoint = &endpoints(&suites, id).unwrap()[0];
+        assert_eq!(
+            *endpoint,
+            LoadEndpoint {
+                id: first,
+                request,
+                weight: 1,
+                thresholds: None,
+            }
+        );
+    }
+
+    #[test]
+    fn endpoints_only_go_in_load_tests() {
+        let mut suites = Vec::new();
+        let api = create(&mut suites, SuiteType::Api, None);
+        let before = suites[0].clone();
+
+        assert_eq!(add_endpoint(&mut suites, api, request_ref()), None);
+        assert_eq!(
+            add_endpoint(&mut suites, Uuid::new_v4(), request_ref()),
+            None
+        );
+        assert!(!remove_endpoint(&mut suites, api, Uuid::new_v4()));
+        assert!(!move_endpoint(&mut suites, api, Uuid::new_v4(), 0));
+        assert!(Arc::ptr_eq(&before, &suites[0]));
+    }
+
+    #[test]
+    fn remove_endpoint_removes_only_it() {
+        let (mut suites, id, e) = with_endpoints();
+        assert!(remove_endpoint(&mut suites, id, e[0]));
+        assert_eq!(endpoint_ids(&suites, id), [e[1], e[2]]);
+        assert!(!remove_endpoint(&mut suites, id, e[0]));
+    }
+
+    #[test]
+    fn move_endpoint_reorders_and_rejects_no_ops() {
+        let (mut suites, id, e) = with_endpoints();
+        assert!(move_endpoint(&mut suites, id, e[2], 0));
+        assert_eq!(endpoint_ids(&suites, id), [e[2], e[0], e[1]]);
+
+        let before = suites[0].clone();
+        assert!(!move_endpoint(&mut suites, id, e[2], 0));
+        assert!(!move_endpoint(&mut suites, id, e[2], 5));
+        assert!(Arc::ptr_eq(&before, &suites[0]));
+    }
+
+    #[test]
+    fn edits_copy_only_the_changed_suite() {
+        let (mut suites, id, _) = with_steps();
+        let other = create(&mut suites, SuiteType::Api, None);
+        let untouched = suites[1].clone();
+        let shared = suites[0].clone();
+
+        add_step(&mut suites, id, request_ref()).unwrap();
+        assert!(Arc::ptr_eq(&untouched, &suites[1]));
+        assert_eq!(suites[1].id, other);
+        assert_eq!(step_ids(&[shared], id).len(), 3);
+        assert_eq!(step_ids(&suites, id).len(), 4);
+    }
+}

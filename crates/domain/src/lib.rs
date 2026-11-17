@@ -26,5 +26,6 @@ pub mod send_error;
 pub mod settings;
 pub mod settings_index;
 pub mod store;
+pub mod test_suite;
 pub mod url_scheme;
 pub mod variables;
