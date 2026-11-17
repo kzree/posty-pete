@@ -189,7 +189,7 @@ impl TestSuiteView {
         .cloned()
     }
 
-    fn step(&self, step_id: Uuid) -> Option<&Step> {
+    pub(super) fn step(&self, step_id: Uuid) -> Option<&Step> {
         step(self.draft.as_ref()?, step_id)
     }
 

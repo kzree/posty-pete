@@ -23,6 +23,7 @@ use crate::{
             CHECK_KINDS, Field, JSON_TYPES, SOURCE_KINDS, STATUS_CLASSES, SourceKind,
             check_problem, json_type_name, status_class_name, variable_problem,
         },
+        step_result::DetailsTab,
         typed::step,
     },
     ui::context_menu::update_item,
@@ -55,7 +56,7 @@ impl TestSuiteView {
                     .p_4()
                     .text_sm()
                     .text_color(muted)
-                    .child("Select a step to edit its checks and extractions."),
+                    .child("Select a step to edit it or see its result."),
             );
         };
         let name = self.row(step.id).map(|row| row.name).unwrap_or_default();
@@ -76,28 +77,16 @@ impl TestSuiteView {
                 render_extraction(step, index, extraction, row, &view, cx)
             })
             .collect::<Vec<_>>();
-        pane.child(
-            v_flex()
+        let setup = v_flex()
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scrollbar()
                 .child(
                     v_flex()
                         .px_4()
-                        .pt_2()
+                        .pt_3()
                         .pb_4()
                         .gap_3()
-                        .child(
-                            div()
-                                .id("test-suite-step-details-heading")
-                                .role(Role::Heading)
-                                .aria_level(2)
-                                .min_w_0()
-                                .truncate()
-                                .text_sm()
-                                .font_semibold()
-                                .child(name),
-                        )
                         .child(section(
                             "Checks",
                             add_check_button(step.id, &view),
@@ -125,8 +114,13 @@ impl TestSuiteView {
                             "No extractions yet.",
                             cx,
                         )),
-                ),
-        )
+                );
+        let content = match self.result.tab {
+            DetailsTab::Setup => setup.into_any_element(),
+            DetailsTab::Result => self.render_result(step.id, cx),
+        };
+        pane.child(self.render_details_header(step.id, name, cx))
+            .child(content)
     }
 }
 

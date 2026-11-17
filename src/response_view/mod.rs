@@ -16,21 +16,13 @@ use domain::{body_format::BodyFormat, response::Response, send_error::SendError}
 
 use crate::{
     settings::AppSettings,
-    ui::{clipboard::copy_with_notification, status_tag::status_tag},
+    ui::{
+        clipboard::copy_with_notification,
+        response_parts::{editor_language, headers_list},
+        status_tag::status_tag,
+    },
 };
 use gpui_kit_assets::IconName as LucideIcon;
-
-fn editor_language(format: BodyFormat) -> &'static str {
-    match format {
-        BodyFormat::Json => "json",
-        BodyFormat::Html => "html",
-        BodyFormat::Xml => "html", // gpui-component 0.9 has no XML grammar
-        BodyFormat::Css => "css",
-        BodyFormat::JavaScript => "javascript",
-        BodyFormat::Yaml => "yaml",
-        BodyFormat::Text => "text",
-    }
-}
 
 #[derive(Clone, Copy, PartialEq)]
 enum ResponseTab {
@@ -165,30 +157,13 @@ impl ResponseView {
                 .p_2()
                 .child(Editor::new(&self.body).readonly(true).h(relative(1.)))
                 .into_any_element(),
-            ResponseTab::Headers => {
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scrollbar()
-                    .p_4()
-                    .child(v_flex().gap_1().children(response.headers.iter().map(
-                        |(name, value)| {
-                            h_flex()
-                                .gap_4()
-                                .items_start()
-                                .text_sm()
-                                .child(
-                                    div()
-                                        .w_48()
-                                        .flex_none()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(name.clone()),
-                                )
-                                .child(div().flex_1().min_w_0().child(value.clone()))
-                        },
-                    )))
-                    .into_any_element()
-            }
+            ResponseTab::Headers => div()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scrollbar()
+                .p_4()
+                .child(headers_list(&response.headers, cx))
+                .into_any_element(),
         }
     }
 }

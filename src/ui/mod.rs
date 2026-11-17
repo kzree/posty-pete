@@ -11,6 +11,7 @@ pub mod loading_bar;
 pub mod location_select;
 pub mod method_label;
 pub mod rename_dialog;
+pub mod response_parts;
 pub mod retry_dialog;
 pub mod save_changes_dialog;
 pub mod setting_row;

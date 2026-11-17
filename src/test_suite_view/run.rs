@@ -13,9 +13,11 @@ use gpui_component::{
     h_flex,
     spinner::Spinner,
 };
-use uuid::Uuid;
 
-use super::{TestSuiteView, TestSuiteViewEvent};
+use super::{
+    TestSuiteView, TestSuiteViewEvent,
+    step_result::{DetailsTab, state_word},
+};
 
 /// What the header's run button does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +35,7 @@ impl TestSuiteView {
             return;
         }
         self.emit_pending(cx);
+        self.show_details_tab(DetailsTab::Result, cx);
         cx.emit(TestSuiteViewEvent::Run);
     }
 
@@ -93,12 +96,6 @@ impl TestSuiteView {
         };
         let latest = run.current_iteration();
         self.shown_iteration.unwrap_or(latest).min(latest)
-    }
-
-    /// The step's state in the shown iteration; `None` without a run or
-    /// for a step added since it started.
-    pub(super) fn step_progress(&self, step_id: Uuid) -> Option<StepProgress> {
-        self.run.as_ref()?.step(self.shown_iteration(), step_id)
     }
 
     pub(super) fn render_run_button(&self, cx: &mut Context<Self>) -> Button {
@@ -246,6 +243,17 @@ fn tally_text(tally: Tally, cx: &App) -> impl IntoElement {
         )
 }
 
+/// The icon and color of a step's or check's state.
+pub(super) fn state_look(state: StepState, cx: &App) -> (IconName, Hsla) {
+    let theme = cx.theme();
+    match state {
+        StepState::Passed => (IconName::CircleCheck, theme.success),
+        StepState::Failed => (IconName::CircleX, theme.danger),
+        StepState::Error => (IconName::CircleAlert, theme.danger),
+        StepState::Skipped => (IconName::Ban, theme.muted_foreground),
+    }
+}
+
 /// A step row's state: an icon and a word, with the time once it ran.
 pub(super) fn step_status(progress: StepProgress, cx: &App) -> AnyElement {
     let theme = cx.theme();
@@ -265,15 +273,10 @@ pub(super) fn step_status(progress: StepProgress, cx: &App) -> AnyElement {
         ),
         StepProgress::NotRun => (icon(IconName::Minus, muted), "Not run".into(), muted),
         StepProgress::Done { state, elapsed } => {
-            let (name, word, color) = match state {
-                StepState::Passed => (IconName::CircleCheck, "Passed", theme.success),
-                StepState::Failed => (IconName::CircleX, "Failed", theme.danger),
-                StepState::Error => (IconName::CircleAlert, "Error", theme.danger),
-                StepState::Skipped => (IconName::Ban, "Skipped", muted),
-            };
+            let (name, color) = state_look(state, cx);
             let label = match state {
-                StepState::Skipped => word.into(),
-                _ => format!("{word} · {}", duration_text(elapsed)).into(),
+                StepState::Skipped => state_word(state).into(),
+                _ => format!("{} · {}", state_word(state), duration_text(elapsed)).into(),
             };
             (icon(name, color), label, color)
         }

@@ -21,6 +21,8 @@ use uuid::Uuid;
 use crate::ui::auto_saved::SAVE_DELAY;
 use options::{DataFilePreview, OptionInputs};
 use step_details::StepDetails;
+use step_result::ResultPane;
+pub use step_result::StepRun;
 use typed::{TypedEdit, TypedEdits, api_options};
 
 mod fields;
@@ -30,6 +32,7 @@ mod options;
 mod request_picker;
 mod run;
 mod step_details;
+mod step_result;
 mod steps;
 mod typed;
 
@@ -45,6 +48,8 @@ pub enum TestSuiteViewEvent {
     /// Run the suite shown, as edited.
     Run,
     Stop,
+    /// Run this step of the suite shown on its own.
+    RunStep(Uuid),
 }
 
 #[derive(Clone, Debug)]
@@ -99,6 +104,9 @@ pub struct TestSuiteView {
     /// The run iteration whose results the steps show; `None` follows the
     /// latest.
     shown_iteration: Option<usize>,
+    /// The shown suite's steps run on their own, by step id.
+    step_runs: HashMap<Uuid, StepRun>,
+    result: ResultPane,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -113,6 +121,7 @@ impl TestSuiteView {
             InputEvent::Focus => {}
         });
         let options = OptionInputs::new(window, cx);
+        let result = ResultPane::new(window, cx);
         Self {
             id: None,
             loading: false,
@@ -132,6 +141,8 @@ impl TestSuiteView {
             picker_error: None,
             run: None,
             shown_iteration: None,
+            step_runs: HashMap::new(),
+            result,
             _subscriptions: vec![name_sub],
         }
     }
@@ -175,6 +186,7 @@ impl TestSuiteView {
             self.picker_error = None;
             self.run = None;
             self.shown_iteration = None;
+            self.step_runs.clear();
         }
         self.sync_details(window, cx);
         self.sync_option_inputs(shown_options, window, cx);
@@ -424,6 +436,7 @@ impl Render for TestSuiteView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_details(window, cx);
         self.sync_data_preview(cx);
+        self.sync_result_body(window, cx);
         match self.draft.clone() {
             Some(suite) => self.render_suite(&suite, cx).into_any_element(),
             None if self.loading => self

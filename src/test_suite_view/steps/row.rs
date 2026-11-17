@@ -3,9 +3,9 @@ use domain::{
     test_suite::{ReferenceProblem, StepProgress},
 };
 use gpui::{
-    AnyElement, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Pixels,
-    Point, Render, Role, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div,
-    prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
+    Pixels, Point, Render, Role, SharedString, StatefulInteractiveElement, Styled, WeakEntity,
+    Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{
     ActiveTheme, Icon, IconName, Sizable,
@@ -171,8 +171,8 @@ pub(super) fn render_row(
                 .icon(IconName::Ellipsis)
                 .tooltip("More")
                 .accessibility_label(format!("More for “{}”", row.name))
-                .dropdown_menu(move |menu, _, _| {
-                    row_menu(menu, &menu_view, &menu_row, index, count)
+                .dropdown_menu(move |menu, _, cx| {
+                    row_menu(menu, &menu_view, &menu_row, index, count, cx)
                 }),
         )
         .on_drag(dragged, |dragged, grab, _, cx| {
@@ -184,7 +184,9 @@ pub(super) fn render_row(
         })
         .child(drop_zone(Place::Before, index, view))
         .child(drop_zone(Place::After, index, view))
-        .context_menu(move |menu, _, _| row_menu(menu, &context_view, &context_row, index, count))
+        .context_menu(move |menu, _, cx| {
+            row_menu(menu, &context_view, &context_row, index, count, cx)
+        })
         .into_any_element()
 }
 
@@ -194,10 +196,19 @@ fn row_menu(
     row: &StepRow,
     index: usize,
     count: usize,
+    cx: &App,
 ) -> PopupMenu {
     let id = row.id;
     let request = row.request;
+    let run_disabled = view
+        .upgrade()
+        .is_none_or(|view| view.read(cx).run_step_disabled(id).is_some());
     let items = [
+        update_item("Run step", view, move |view, window, cx| {
+            view.run_step(id, window, cx)
+        })
+        .disabled(run_disabled),
+        PopupMenuItem::separator(),
         update_item("Rename…", view, move |view, window, cx| {
             view.start_rename_step(id, window, cx)
         }),

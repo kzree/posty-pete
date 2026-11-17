@@ -8,6 +8,8 @@ use uuid::Uuid;
 use super::{Workspace, show_error};
 use crate::collections::LoadState;
 
+mod single_steps;
+
 /// A suite's current or last run.
 struct TestRun {
     progress: Arc<RunProgress>,
@@ -25,6 +27,7 @@ struct TestRun {
 pub(super) struct TestRuns {
     runs: HashMap<Uuid, TestRun>,
     generation: u64,
+    single_steps: single_steps::SingleSteps,
 }
 
 impl TestRuns {
@@ -66,12 +69,7 @@ impl Workspace {
             Ok(client) => client,
             Err(error) => return show_error("Couldn't run the test suite", error, window, cx),
         };
-        let context = RunContext {
-            collections: self.collections.read(cx).all().to_vec(),
-            shared: self.shared_environments.read(cx).all().to_vec(),
-            selection: self.environments.clone(),
-            environment: self.test_suite_view.read(cx).environment_override(),
-        };
+        let context = self.test_run_context(cx);
         let progress = Arc::new(RunProgress::new(&suite));
         let (handle, mut events) = spawn_api_run(client, suite, context);
         self.test_runs.generation += 1;
@@ -86,6 +84,7 @@ impl Workspace {
                 }
             }
         });
+        self.test_runs.single_steps.forget_suite(id);
         self.test_runs.runs.insert(
             id,
             TestRun {
@@ -97,6 +96,16 @@ impl Workspace {
         );
         self.sync_test_run(cx);
         cx.notify();
+    }
+
+    /// What the shown suite's steps resolve against.
+    fn test_run_context(&self, cx: &Context<Self>) -> RunContext {
+        RunContext {
+            collections: self.collections.read(cx).all().to_vec(),
+            shared: self.shared_environments.read(cx).all().to_vec(),
+            selection: self.environments.clone(),
+            environment: self.test_suite_view.read(cx).environment_override(),
+        }
     }
 
     /// Stops the suite's run; its `Cancelled` event ends it.
@@ -146,15 +155,17 @@ impl Workspace {
         }
     }
 
-    /// Hands the suite page its suite's run.
+    /// Hands the suite page its suite's run and steps run on their own.
     pub(super) fn sync_test_run(&mut self, cx: &mut Context<Self>) {
-        let progress = self
-            .test_suite_view
-            .read(cx)
-            .id()
-            .and_then(|id| self.test_runs.progress(id));
-        self.test_suite_view
-            .update(cx, |view, cx| view.set_run(progress, cx));
+        let id = self.test_suite_view.read(cx).id();
+        let progress = id.and_then(|id| self.test_runs.progress(id));
+        let step_runs = id
+            .map(|id| self.test_runs.single_steps.step_runs(id))
+            .unwrap_or_default();
+        self.test_suite_view.update(cx, |view, cx| {
+            view.set_run(progress, cx);
+            view.set_step_runs(step_runs, cx);
+        });
     }
 
     /// Stops and forgets the runs of deleted suites.
@@ -166,5 +177,8 @@ impl Workspace {
         self.test_runs
             .runs
             .retain(|id, _| suites.get(*id).is_some());
+        self.test_runs
+            .single_steps
+            .retain_suites(|id| suites.get(id).is_some());
     }
 }
