@@ -125,10 +125,16 @@ pub(super) fn drop_index(from: usize, row: usize, place: Place) -> Option<usize>
 }
 
 impl TestSuiteView {
+    /// Adds a step and selects it.
     pub fn add_step(&mut self, request: RequestRef, cx: &mut Context<Self>) {
+        let mut added = None;
         self.commit(cx, |suites, id| {
-            test_suite::add_step(suites, id, request).is_some()
+            added = test_suite::add_step(suites, id, request);
+            added.is_some()
         });
+        if added.is_some() {
+            self.selected_step = added;
+        }
     }
 
     pub fn remove_step(&mut self, step_id: Uuid, cx: &mut Context<Self>) {
@@ -180,7 +186,7 @@ impl TestSuiteView {
             .unwrap_or_default()
     }
 
-    fn row(&self, step_id: Uuid) -> Option<StepRow> {
+    pub(super) fn row(&self, step_id: Uuid) -> Option<StepRow> {
         self.rows().into_iter().find(|row| row.id == step_id)
     }
 
@@ -275,6 +281,7 @@ impl TestSuiteView {
         let muted = cx.theme().muted_foreground;
         let view = cx.weak_entity();
         let count = rows.len();
+        let selected = self.selected_step;
         let list = if rows.is_empty() {
             div()
                 .py_2()
@@ -287,15 +294,15 @@ impl TestSuiteView {
                 .id("test-suite-steps")
                 .role(Role::List)
                 .aria_label("Steps")
-                .children(
-                    rows.into_iter()
-                        .enumerate()
-                        .map(|(index, row)| render_row(index, count, row, &view, cx)),
-                )
+                .children(rows.into_iter().enumerate().map(|(index, row)| {
+                    let is_selected = selected == Some(row.id);
+                    render_row(index, count, row, is_selected, &view, cx)
+                }))
                 .into_any_element()
         };
         v_flex()
             .flex_1()
+            .min_w_0()
             .min_h_0()
             .px_4()
             .pt_2()
@@ -341,6 +348,7 @@ fn render_row(
     index: usize,
     count: usize,
     row: StepRow,
+    selected: bool,
     view: &WeakEntity<TestSuiteView>,
     cx: &mut Context<TestSuiteView>,
 ) -> AnyElement {
@@ -392,7 +400,13 @@ fn render_row(
         .px_2()
         .py_1p5()
         .rounded(theme.radius)
-        .hover(|style| style.bg(theme.list_hover))
+        .when(selected, |this| this.bg(theme.list_active))
+        .when(!selected, |this| {
+            this.hover(|style| style.bg(theme.list_hover))
+        })
+        .aria_selected(selected)
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, _, window, cx| this.select_step(Some(id), window, cx)))
         .text_sm()
         .child(
             Checkbox::new(("test-suite-step-enabled", index))

@@ -108,6 +108,14 @@ impl Extraction {
     }
 }
 
+impl ExtractSource {
+    /// A source of a type this version doesn't know.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn unknown(source_type: &str) -> Self {
+        Self::Unknown(serde_json::json!({ "type": source_type }))
+    }
+}
+
 impl Default for ExtractSource {
     fn default() -> Self {
         Self::JsonPath {

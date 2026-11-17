@@ -3,11 +3,16 @@ use std::{cell::RefCell, rc::Rc};
 use domain::{
     collection::{Folder, Item, SavedRequest},
     request::{HttpMethod, Request},
-    test_suite::{ApiSuite, ReferenceProblem, Step},
+    test_suite::{ApiSuite, Check, ExtractSource, Extraction, ReferenceProblem, Step},
 };
 use gpui::{TestAppContext, VisualTestContext};
 
-use super::{steps::step_rows, *};
+use super::{
+    fields::{Field, SourceKind},
+    step_details::Target,
+    steps::step_rows,
+    *,
+};
 use crate::test_support::{open_view, type_into};
 
 struct Fixture {
@@ -347,4 +352,220 @@ fn a_reload_while_typing_keeps_only_the_typed_name(cx: &mut TestAppContext) {
         .map(|s| (s.name.clone(), s.collection_id))
         .collect();
     assert_eq!(emitted, [("Checkout".to_string(), None)]);
+}
+
+fn first_step(suite: &TestSuite) -> &Step {
+    let SuiteKind::Api(api) = &suite.kind else {
+        unreachable!()
+    };
+    &api.steps[0]
+}
+
+fn last_emitted(events: &Events) -> Arc<TestSuite> {
+    events.borrow().last().unwrap().clone()
+}
+
+fn input(
+    view: &Entity<TestSuiteView>,
+    target: Target,
+    field: Field,
+    cx: &mut VisualTestContext,
+) -> Entity<InputState> {
+    view.read_with(cx, |view, _| view.field_input(target, field))
+        .unwrap()
+}
+
+fn suite_with_checks(f: &Fixture, checks: Vec<Check>) -> (TestSuite, Uuid) {
+    let mut step = Step::new(f.health);
+    step.checks = checks;
+    let step_id = step.id;
+    (api_suite(Some(f.collection.id), vec![step]), step_id)
+}
+
+#[gpui::test]
+fn adding_a_step_selects_it(cx: &mut TestAppContext) {
+    let f = fixture();
+    let suite = api_suite(Some(f.collection.id), Vec::new());
+    let (view, events, cx) = open(&f, &suite, cx);
+    view.update(cx, |view, cx| view.add_step(f.health, cx));
+    let step_id = first_step(&last_emitted(&events)).id;
+    assert_eq!(
+        view.read_with(cx, |view, _| view.selected_step()),
+        Some(step_id)
+    );
+
+    view.update(cx, |view, cx| view.remove_step(step_id, cx));
+    cx.run_until_parked();
+    assert_eq!(view.read_with(cx, |view, _| view.selected_step()), None);
+}
+
+#[gpui::test]
+fn checks_are_added_edited_and_removed(cx: &mut TestAppContext) {
+    let f = fixture();
+    let (suite, step_id) = suite_with_checks(&f, vec![Check::unknown("schema")]);
+    let (view, events, cx) = open(&f, &suite, cx);
+    view.update_in(cx, |view, window, cx| {
+        view.select_step(Some(step_id), window, cx);
+        view.add_check(step_id, Check::StatusEquals { status: 200 }, window, cx);
+        view.add_check(
+            step_id,
+            Check::StatusInRange { min: 200, max: 299 },
+            window,
+            cx,
+        );
+    });
+    assert_eq!(events.borrow().len(), 2);
+
+    let status = input(&view, Target::Check(1), Field::Status, cx);
+    type_into(&status, "201", cx);
+    assert_eq!(events.borrow().len(), 2);
+    cx.executor().advance_clock(SAVE_DELAY);
+    cx.run_until_parked();
+    assert_eq!(
+        first_step(&last_emitted(&events)).checks[1],
+        Check::StatusEquals { status: 201 }
+    );
+
+    // Text that isn't a status isn't saved, and leaving the field puts the
+    // saved one back.
+    type_into(&status, "20x", cx);
+    cx.executor().advance_clock(SAVE_DELAY);
+    cx.run_until_parked();
+    assert_eq!(events.borrow().len(), 3);
+    view.update_in(cx, |view, window, cx| view.finish_field(window, cx));
+    assert_eq!(status.read_with(cx, |input, _| input.value()), "201");
+
+    view.update_in(cx, |view, window, cx| {
+        view.set_check(
+            step_id,
+            1,
+            Check::StatusClass {
+                class: domain::response::StatusClass::ClientError,
+            },
+            window,
+            cx,
+        );
+        view.remove_check(step_id, 2, window, cx);
+    });
+    let checks = first_step(&last_emitted(&events)).checks.clone();
+    assert_eq!(
+        checks,
+        [
+            Check::unknown("schema"),
+            Check::StatusClass {
+                class: domain::response::StatusClass::ClientError
+            }
+        ]
+    );
+    // The status input went with the check it belonged to.
+    assert!(view.read_with(cx, |view, _| {
+        view.field_input(Target::Check(1), Field::Status).is_none()
+    }));
+}
+
+#[gpui::test]
+fn extractions_are_added_and_edited(cx: &mut TestAppContext) {
+    let f = fixture();
+    let (suite, step_id) = suite_with_checks(&f, Vec::new());
+    let (view, events, cx) = open(&f, &suite, cx);
+    view.update_in(cx, |view, window, cx| {
+        view.select_step(Some(step_id), window, cx);
+        view.add_extraction(step_id, window, cx);
+    });
+    let name = input(&view, Target::Extraction(0), Field::Variable, cx);
+    let path = input(&view, Target::Extraction(0), Field::Path, cx);
+    type_into(&name, "token", cx);
+    type_into(&path, "$.data.token", cx);
+    view.update_in(cx, |view, window, cx| view.finish_field(window, cx));
+    assert_eq!(
+        first_step(&last_emitted(&events)).extract,
+        [Extraction::new(
+            "token",
+            ExtractSource::JsonPath {
+                path: "$.data.token".into()
+            }
+        )]
+    );
+
+    view.update_in(cx, |view, window, cx| {
+        view.set_extraction_source(step_id, 0, SourceKind::Header, window, cx)
+    });
+    let header = input(&view, Target::Extraction(0), Field::HeaderName, cx);
+    type_into(&header, "X-Id", cx);
+    view.update_in(cx, |view, window, cx| view.finish_field(window, cx));
+    assert_eq!(
+        first_step(&last_emitted(&events)).extract,
+        [Extraction::new(
+            "token",
+            ExtractSource::Header {
+                name: "X-Id".into()
+            }
+        )]
+    );
+}
+
+#[gpui::test]
+fn a_reload_while_typing_keeps_typed_check_and_extraction_fields(cx: &mut TestAppContext) {
+    let f = fixture();
+    let (mut suite, step_id) = suite_with_checks(
+        &f,
+        vec![
+            Check::TimeBelow { ms: 500 },
+            Check::HeaderExists {
+                name: "ETag".into(),
+            },
+        ],
+    );
+    let SuiteKind::Api(api) = &mut suite.kind else {
+        unreachable!()
+    };
+    api.steps[0].extract = vec![Extraction::new("id", ExtractSource::Status)];
+    let (view, events, cx) = open(&f, &suite, cx);
+    view.update_in(cx, |view, window, cx| {
+        view.select_step(Some(step_id), window, cx)
+    });
+    let header = input(&view, Target::Check(1), Field::HeaderName, cx);
+    let name = input(&view, Target::Extraction(0), Field::Variable, cx);
+    let ms = input(&view, Target::Check(0), Field::Ms, cx);
+    type_into(&header, "Location", cx);
+    type_into(&name, "code", cx);
+
+    let mut stored = TestSuite {
+        collection_id: None,
+        ..suite.clone()
+    };
+    let SuiteKind::Api(api) = &mut stored.kind else {
+        unreachable!()
+    };
+    api.steps[0].checks[0] = Check::TimeBelow { ms: 900 };
+    api.steps[0]
+        .checks
+        .push(Check::BodyContains { text: "ok".into() });
+    let shown = shown(&f, &stored, None);
+    view.update_in(cx, |view, window, cx| {
+        view.show(suite.id, shown, window, cx)
+    });
+    cx.executor().advance_clock(SAVE_DELAY);
+    cx.run_until_parked();
+
+    assert_eq!(events.borrow().len(), 1);
+    let emitted = last_emitted(&events);
+    assert_eq!(emitted.collection_id, None);
+    let step = first_step(&emitted);
+    assert_eq!(
+        step.checks,
+        [
+            Check::TimeBelow { ms: 900 },
+            Check::HeaderExists {
+                name: "Location".into()
+            },
+            Check::BodyContains { text: "ok".into() },
+        ]
+    );
+    assert_eq!(
+        step.extract,
+        [Extraction::new("code", ExtractSource::Status)]
+    );
+    assert_eq!(header.read_with(cx, |input, _| input.value()), "Location");
+    assert_eq!(ms.read_with(cx, |input, _| input.value()), "900");
 }

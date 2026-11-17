@@ -15,12 +15,16 @@ mod extraction;
 mod references;
 mod run;
 
-pub use check::{Check, CheckResult, JsonType, MAX_RESULT_CHARS, check_all};
+pub use check::{
+    Check, CheckResult, JsonType, MAX_RESULT_CHARS, check_all, json_path_problem, json_value_text,
+    parse_json_value,
+};
 pub use data_file::{DataFile, DataFileError, DataPreview};
 pub use edit::{
-    add_endpoint, add_step, create, delete, delete_for_collection, detach_orphans, duplicate,
-    duplicate_step, find, modify, modify_step, move_endpoint, move_step, remove_endpoint,
-    remove_step, rename, rename_step, set_step_enabled, set_step_request,
+    add_check, add_endpoint, add_extraction, add_step, create, delete, delete_for_collection,
+    detach_orphans, duplicate, duplicate_step, find, modify, modify_step, move_endpoint, move_step,
+    remove_check, remove_endpoint, remove_extraction, remove_step, rename, rename_step, set_check,
+    set_extraction, set_step_enabled, set_step_request,
 };
 pub use extraction::{ExtractSource, Extraction, extract_all};
 pub use references::{BrokenReference, ReferenceProblem, references};

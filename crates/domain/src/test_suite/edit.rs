@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use uuid::Uuid;
 
-use super::{LoadEndpoint, RequestRef, Step, SuiteKind, SuiteType, TestSuite};
+use super::{Check, Extraction, LoadEndpoint, RequestRef, Step, SuiteKind, SuiteType, TestSuite};
 use crate::{collection::Collection, environment::unique_name};
 
 pub fn find(suites: &[Arc<TestSuite>], id: Uuid) -> Option<&TestSuite> {
@@ -243,6 +243,76 @@ pub fn duplicate_step(
     .then_some(id)
 }
 
+/// Appends a check to the step. Returns `false` if there's no such step.
+pub fn add_check(
+    suites: &mut [Arc<TestSuite>],
+    suite_id: Uuid,
+    step_id: Uuid,
+    check: Check,
+) -> bool {
+    modify_step(suites, suite_id, step_id, |step| {
+        step.checks.push(check);
+        true
+    })
+}
+
+/// Replaces the step's check at `index`. Returns `false`, changing (and
+/// copying) nothing, if there's no such check or it's the same.
+pub fn set_check(
+    suites: &mut [Arc<TestSuite>],
+    suite_id: Uuid,
+    step_id: Uuid,
+    index: usize,
+    check: Check,
+) -> bool {
+    set_item(suites, suite_id, step_id, CHECKS, index, check)
+}
+
+/// Returns `false` if there's no such check.
+pub fn remove_check(
+    suites: &mut [Arc<TestSuite>],
+    suite_id: Uuid,
+    step_id: Uuid,
+    index: usize,
+) -> bool {
+    remove_item(suites, suite_id, step_id, CHECKS, index)
+}
+
+/// Appends an extraction to the step. Returns `false` if there's no such step.
+pub fn add_extraction(
+    suites: &mut [Arc<TestSuite>],
+    suite_id: Uuid,
+    step_id: Uuid,
+    extraction: Extraction,
+) -> bool {
+    modify_step(suites, suite_id, step_id, |step| {
+        step.extract.push(extraction);
+        true
+    })
+}
+
+/// Replaces the step's extraction at `index`. Returns `false`, changing (and
+/// copying) nothing, if there's no such extraction or it's the same.
+pub fn set_extraction(
+    suites: &mut [Arc<TestSuite>],
+    suite_id: Uuid,
+    step_id: Uuid,
+    index: usize,
+    extraction: Extraction,
+) -> bool {
+    set_item(suites, suite_id, step_id, EXTRACTIONS, index, extraction)
+}
+
+/// Returns `false` if there's no such extraction.
+pub fn remove_extraction(
+    suites: &mut [Arc<TestSuite>],
+    suite_id: Uuid,
+    step_id: Uuid,
+    index: usize,
+) -> bool {
+    remove_item(suites, suite_id, step_id, EXTRACTIONS, index)
+}
+
 /// Appends an endpoint sending `request`, with weight 1. Returns its id, or
 /// `None`, changing (and copying) nothing, if there's no such load test.
 pub fn add_endpoint(
@@ -306,6 +376,52 @@ fn steps(suites: &[Arc<TestSuite>], suite_id: Uuid) -> Option<&[Step]> {
 
 fn find_step(suites: &[Arc<TestSuite>], suite_id: Uuid, step_id: Uuid) -> Option<&Step> {
     steps(suites, suite_id)?.iter().find(|s| s.id == step_id)
+}
+
+/// One of a step's lists: its checks or extractions.
+struct StepList<T> {
+    get: fn(&Step) -> &Vec<T>,
+    get_mut: fn(&mut Step) -> &mut Vec<T>,
+}
+
+const CHECKS: StepList<Check> = StepList {
+    get: |step| &step.checks,
+    get_mut: |step| &mut step.checks,
+};
+
+const EXTRACTIONS: StepList<Extraction> = StepList {
+    get: |step| &step.extract,
+    get_mut: |step| &mut step.extract,
+};
+
+fn set_item<T: PartialEq>(
+    suites: &mut [Arc<TestSuite>],
+    suite_id: Uuid,
+    step_id: Uuid,
+    list: StepList<T>,
+    index: usize,
+    item: T,
+) -> bool {
+    find_step(suites, suite_id, step_id)
+        .is_some_and(|step| (list.get)(step).get(index).is_some_and(|old| *old != item))
+        && modify_step(suites, suite_id, step_id, |step| {
+            (list.get_mut)(step)[index] = item;
+            true
+        })
+}
+
+fn remove_item<T>(
+    suites: &mut [Arc<TestSuite>],
+    suite_id: Uuid,
+    step_id: Uuid,
+    list: StepList<T>,
+    index: usize,
+) -> bool {
+    find_step(suites, suite_id, step_id).is_some_and(|step| index < (list.get)(step).len())
+        && modify_step(suites, suite_id, step_id, |step| {
+            (list.get_mut)(step).remove(index);
+            true
+        })
 }
 
 fn endpoints(suites: &[Arc<TestSuite>], suite_id: Uuid) -> Option<&[LoadEndpoint]> {
@@ -755,5 +871,54 @@ mod tests {
             &shared,
             suites.iter().find(|s| s.id == id).unwrap()
         ));
+    }
+
+    #[test]
+    fn checks_are_added_replaced_and_removed() {
+        let (mut suites, id, steps) = with_steps();
+        let ok = Check::StatusEquals { status: 200 };
+        let fast = Check::TimeBelow { ms: 500 };
+        assert!(add_check(&mut suites, id, steps[1], ok.clone()));
+        assert!(add_check(&mut suites, id, steps[1], fast.clone()));
+        assert!(!add_check(&mut suites, id, Uuid::new_v4(), ok.clone()));
+
+        let shared = suites[0].clone();
+        assert!(!set_check(&mut suites, id, steps[1], 1, fast.clone()));
+        assert!(!set_check(&mut suites, id, steps[1], 2, ok.clone()));
+        assert!(Arc::ptr_eq(&shared, &suites[0]));
+        let created = Check::StatusEquals { status: 201 };
+        assert!(set_check(&mut suites, id, steps[1], 0, created.clone()));
+        assert_eq!(
+            find_step(&suites, id, steps[1]).unwrap().checks,
+            [created, fast.clone()]
+        );
+
+        assert!(!remove_check(&mut suites, id, steps[1], 2));
+        assert!(remove_check(&mut suites, id, steps[1], 0));
+        assert_eq!(find_step(&suites, id, steps[1]).unwrap().checks, [fast]);
+        assert!(find_step(&suites, id, steps[0]).unwrap().checks.is_empty());
+    }
+
+    #[test]
+    fn extractions_are_added_replaced_and_removed() {
+        use crate::test_suite::ExtractSource;
+
+        let (mut suites, id, steps) = with_steps();
+        let token = Extraction::new("token", ExtractSource::default());
+        let status = Extraction::new("status", ExtractSource::Status);
+        assert!(add_extraction(&mut suites, id, steps[0], token.clone()));
+        assert!(add_extraction(&mut suites, id, steps[0], status.clone()));
+        assert!(!set_extraction(
+            &mut suites,
+            id,
+            steps[0],
+            1,
+            status.clone()
+        ));
+        let code = Extraction::new("code", ExtractSource::Status);
+        assert!(set_extraction(&mut suites, id, steps[0], 1, code.clone()));
+        assert!(remove_extraction(&mut suites, id, steps[0], 0));
+        assert!(!remove_extraction(&mut suites, id, steps[0], 1));
+        assert_eq!(find_step(&suites, id, steps[0]).unwrap().extract, [code]);
     }
 }

@@ -152,6 +152,12 @@ impl Check {
         }
     }
 
+    /// A check of a type this version doesn't know.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn unknown(check_type: &str) -> Self {
+        Self::Unknown(serde_json::json!({ "type": check_type }))
+    }
+
     fn check_body(&self, response: &Response, body: &Body) -> CheckResult {
         match self {
             Self::StatusEquals { status } => result(
@@ -315,6 +321,28 @@ impl<'a> Body<'a> {
             .as_ref()
             .ok_or_else(|| "Body isn't JSON".into())
     }
+}
+
+/// How the editor shows a JSON check value: plain text for a string that
+/// wouldn't read back as JSON, JSON otherwise.
+pub fn json_value_text(value: &Value) -> String {
+    match value {
+        Value::String(s) if serde_json::from_str::<Value>(s).is_err() => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// A JSON check value typed in the editor: JSON if the text is JSON, else
+/// the text as a string.
+pub fn parse_json_value(text: &str) -> Value {
+    serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.to_string()))
+}
+
+/// Why `path` isn't a valid JSON path, or `None` if it is.
+pub fn json_path_problem(path: &str) -> Option<String> {
+    JsonPath::parse(path.trim())
+        .err()
+        .map(|err| format!("Invalid JSON path: {err}"))
 }
 
 /// The values `path` matches in the JSON body.
@@ -570,6 +598,35 @@ mod tests {
 
     fn path(path: &str) -> String {
         path.to_owned()
+    }
+
+    #[test]
+    fn json_values_read_as_json_or_text() {
+        assert_eq!(parse_json_value("42"), json!(42));
+        assert_eq!(parse_json_value("\"42\""), json!("42"));
+        assert_eq!(parse_json_value("{\"a\": [1]}"), json!({"a": [1]}));
+        assert_eq!(parse_json_value("hello"), json!("hello"));
+        assert_eq!(parse_json_value(""), json!(""));
+        for value in [
+            json!("hello"),
+            json!("42"),
+            json!("true"),
+            json!(null),
+            json!([1, "a"]),
+        ] {
+            assert_eq!(parse_json_value(&json_value_text(&value)), value);
+        }
+        assert_eq!(json_value_text(&json!("hello")), "hello");
+        assert_eq!(json_value_text(&json!("42")), "\"42\"");
+    }
+
+    #[test]
+    fn json_path_problem_flags_only_invalid_paths() {
+        assert_eq!(json_path_problem(" $.data[0].id "), None);
+        assert_eq!(json_path_problem("$"), None);
+        let problem = json_path_problem("$.data[").unwrap();
+        assert!(problem.starts_with("Invalid JSON path: "), "{problem}");
+        assert!(json_path_problem("data.id").is_some());
     }
 
     #[test]

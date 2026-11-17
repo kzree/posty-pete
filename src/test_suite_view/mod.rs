@@ -3,7 +3,7 @@ use std::{collections::HashMap, sync::Arc};
 use domain::{
     collection::Collection,
     environment::Environment,
-    test_suite::{self, EnvironmentOverride, RequestRef, SuiteKind, SuiteType, TestSuite},
+    test_suite::{EnvironmentOverride, RequestRef, SuiteKind, SuiteType, TestSuite},
 };
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement, IntoElement,
@@ -19,10 +19,15 @@ use gpui_component::{
 use uuid::Uuid;
 
 use crate::ui::auto_saved::SAVE_DELAY;
+use step_details::StepDetails;
+use typed::{TypedEdit, TypedEdits};
 
+mod fields;
 mod header;
 mod request_picker;
+mod step_details;
 mod steps;
+mod typed;
 
 pub enum TestSuiteViewEvent {
     Back,
@@ -64,6 +69,12 @@ pub struct TestSuiteView {
     synced: Option<Arc<TestSuite>>,
     /// Set from a typed edit until it's emitted.
     save: Option<Task<()>>,
+    /// The typed edits in the draft that aren't emitted yet.
+    typed: TypedEdits,
+    /// The step whose checks and extractions are shown.
+    selected_step: Option<Uuid>,
+    /// The inputs of the selected step's checks and extractions.
+    details: Option<StepDetails>,
     collections: Vec<Arc<Collection>>,
     shared: Vec<Arc<Environment>>,
     active_environment: Option<Uuid>,
@@ -90,6 +101,9 @@ impl TestSuiteView {
             draft: None,
             synced: None,
             save: None,
+            typed: TypedEdits::default(),
+            selected_step: None,
+            details: None,
             collections: Vec::new(),
             shared: Vec::new(),
             active_environment: None,
@@ -99,8 +113,8 @@ impl TestSuiteView {
         }
     }
 
-    /// Shows the suite `id`. For the suite already shown, a pending typed
-    /// edit wins over the stored suite; switching suite emits it first.
+    /// Shows the suite `id`. For the suite already shown, pending typed
+    /// edits win over the stored suite; switching suite emits them first.
     pub fn show(&mut self, id: Uuid, shown: Shown, window: &mut Window, cx: &mut Context<Self>) {
         let same = self.id == Some(id);
         if !same {
@@ -117,18 +131,20 @@ impl TestSuiteView {
             }
             Shown::Loading | Shown::Missing => None,
         };
-        let editing = same && self.save.is_some() && stored.is_some();
+        let editing = same && !self.typed.is_empty() && stored.is_some();
         if editing {
-            self.draft = stored
-                .clone()
-                .zip(self.draft.as_ref())
-                .map(|(stored, draft)| with_name(stored, &draft.name));
+            self.draft = stored.clone().map(|stored| self.typed.apply(stored));
         } else {
             self.save = None;
+            self.typed.clear();
             self.draft = stored.clone();
         }
         self.synced = stored;
         self.id = Some(id);
+        if !same {
+            self.selected_step = None;
+        }
+        self.sync_details(window, cx);
 
         let new_name = self.draft.as_ref().map(|d| d.name.clone());
         let replace_input = match &shown_name {
@@ -151,6 +167,7 @@ impl TestSuiteView {
     /// Takes the edit waiting for its save delay, or any edit not emitted yet.
     pub fn take_pending(&mut self) -> Option<Arc<TestSuite>> {
         self.save = None;
+        self.typed.clear();
         let draft = self.draft.clone()?;
         if self.synced.as_ref() == Some(&draft) {
             return None;
@@ -221,18 +238,22 @@ impl TestSuiteView {
         changed
     }
 
-    /// An edit saved once typing pauses.
-    fn edit_later(
-        &mut self,
-        cx: &mut Context<Self>,
-        f: impl FnOnce(&mut [Arc<TestSuite>], Uuid) -> bool,
-    ) {
-        if self.edit(cx, f) {
-            self.save = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(SAVE_DELAY).await;
-                this.update(cx, |this, cx| this.emit_pending(cx)).ok();
-            }));
+    /// A typed edit, saved once typing pauses.
+    fn type_edit(&mut self, edit: TypedEdit, cx: &mut Context<Self>) {
+        let Some(draft) = self.draft.as_mut() else {
+            return;
+        };
+        let edited = edit.apply(draft.clone());
+        if edited == *draft {
+            return;
         }
+        *draft = edited;
+        self.typed.insert(edit);
+        cx.notify();
+        self.save = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SAVE_DELAY).await;
+            this.update(cx, |this, cx| this.emit_pending(cx)).ok();
+        }));
     }
 
     fn emit_pending(&mut self, cx: &mut Context<Self>) {
@@ -251,8 +272,7 @@ impl TestSuiteView {
         if name.is_empty() {
             return;
         }
-        let name = name.to_string();
-        self.edit_later(cx, |suites, id| test_suite::rename(suites, id, name));
+        self.type_edit(TypedEdit::Name(name.to_string()), cx);
     }
 
     /// Saves the name now, putting the stored one back if it was cleared.
@@ -301,7 +321,15 @@ impl TestSuiteView {
 
     fn render_suite(&self, suite: &TestSuite, cx: &mut Context<Self>) -> impl IntoElement {
         let body = match &suite.kind {
-            SuiteKind::Api(_) => self.render_steps(suite, cx).into_any_element(),
+            SuiteKind::Api(api) => div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .child(self.render_steps(suite, cx))
+                .when(!api.steps.is_empty(), |this| {
+                    this.child(self.render_details(suite, cx))
+                })
+                .into_any_element(),
             SuiteKind::Load(load) => div()
                 .px_4()
                 .pt_4()
@@ -318,14 +346,6 @@ impl TestSuiteView {
             .child(self.render_header(suite, cx))
             .child(body)
     }
-}
-
-/// `suite` with the typed `name`, the only edit that waits for a save.
-fn with_name(mut suite: Arc<TestSuite>, name: &str) -> Arc<TestSuite> {
-    if suite.name != name {
-        Arc::make_mut(&mut suite).name = name.to_string();
-    }
-    suite
 }
 
 /// The environment a collection suite runs with: the one picked, if it
@@ -359,7 +379,8 @@ fn endpoint_count(count: usize) -> SharedString {
 }
 
 impl Render for TestSuiteView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_details(window, cx);
         match self.draft.clone() {
             Some(suite) => self.render_suite(&suite, cx).into_any_element(),
             None if self.loading => self
