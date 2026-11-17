@@ -28,6 +28,8 @@ pub enum CollectionsEvent {
     Changed,
     /// Sent once, after the initial load finished or failed.
     Loaded,
+    /// Sent after `Changed` when a whole collection is deleted.
+    Deleted(Uuid),
     /// `title` says what didn't happen, e.g. "Couldn't save collection".
     Failed {
         title: &'static str,
@@ -403,6 +405,7 @@ impl Collections {
         };
         self.collections.remove(index);
         cx.emit(CollectionsEvent::Changed);
+        cx.emit(CollectionsEvent::Deleted(collection_id));
         cx.notify();
         self.enqueue_delete(collection_id, cx);
     }

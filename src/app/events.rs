@@ -135,7 +135,11 @@ impl Workspace {
     ) {
         match event {
             CollectionsEvent::Changed => self.on_collections_changed(window, cx),
-            CollectionsEvent::Loaded => self.restore_navigation(window, cx),
+            CollectionsEvent::Loaded => {
+                self.restore_navigation(window, cx);
+                self.detach_orphan_suites(cx);
+            }
+            CollectionsEvent::Deleted(id) => self.delete_collection_suites(*id, cx),
             CollectionsEvent::Failed { title, error } => show_error(title, error, window, cx),
         }
     }

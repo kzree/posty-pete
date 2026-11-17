@@ -12,8 +12,8 @@ mod edit;
 mod references;
 
 pub use edit::{
-    add_endpoint, add_step, create, delete, delete_for_collection, duplicate, find, modify,
-    move_endpoint, move_step, remove_endpoint, remove_step, rename,
+    add_endpoint, add_step, create, delete, delete_for_collection, detach_orphans, duplicate, find,
+    modify, move_endpoint, move_step, remove_endpoint, remove_step, rename,
 };
 pub use references::{BrokenReference, ReferenceProblem, references};
 

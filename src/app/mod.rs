@@ -19,6 +19,7 @@ mod routes;
 mod save;
 mod send;
 mod spec_update;
+mod test_suites;
 
 use std::cell::Cell;
 
@@ -57,6 +58,7 @@ use crate::{
     shared_environments_view::SharedEnvironmentsView,
     sidebar::{Sidebar, SidebarTab, history_panel::HistoryPanel, library_panel::LibraryPanel},
     status_bar::StatusBar,
+    test_suites::TestSuites,
     ui::loading_bar::LoadingBar,
 };
 
@@ -109,6 +111,7 @@ pub struct Workspace {
     history: Entity<History>,
     collections: Entity<Collections>,
     shared_environments: Entity<SharedEnvironments>,
+    test_suites: Entity<TestSuites>,
     route_history: RouteHistory,
     editor_content: EditorContent,
     /// The draft, kept while the editor holds a saved request.
@@ -157,6 +160,7 @@ impl Workspace {
             workspace.subscribe_history(window, cx),
             workspace.subscribe_collections(window, cx),
             workspace.subscribe_shared_environments(window, cx),
+            workspace.subscribe_test_suites(window, cx),
             Self::subscribe_settings(window, cx),
             workspace.subscribe_library(window, cx),
             workspace.subscribe_collection_view(window, cx),
@@ -202,6 +206,7 @@ impl Workspace {
         let history = cx.new(History::new);
         let collections = cx.new(Collections::new);
         let shared_environments = cx.new(SharedEnvironments::new);
+        let test_suites = cx.new(TestSuites::new);
 
         Self {
             request_editor,
@@ -218,6 +223,7 @@ impl Workspace {
             history,
             collections,
             shared_environments,
+            test_suites,
             route_history: RouteHistory::new(AppRoute::Request),
             editor_content: EditorContent::Draft,
             draft: None,
@@ -278,6 +284,18 @@ impl Workspace {
             window,
             |this, _, event, window, cx| this.on_shared_environments_event(event, window, cx),
         )]
+    }
+
+    fn subscribe_test_suites(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Subscription> {
+        vec![
+            cx.subscribe_in(&self.test_suites, window, |this, _, event, window, cx| {
+                this.on_test_suites_event(event, window, cx)
+            }),
+        ]
     }
 
     fn subscribe_settings(window: &mut Window, cx: &mut Context<Self>) -> Vec<Subscription> {
@@ -390,9 +408,10 @@ impl Workspace {
             this.save_navigation_now(cx);
             // Best effort: gpui waits only briefly for quit handlers.
             this.flush_pending_edits(cx);
-            let saved = futures::future::join(
+            let saved = futures::future::join3(
                 this.collections.read(cx).flushed(),
                 this.shared_environments.read(cx).flushed(),
+                this.test_suites.read(cx).flushed(),
             );
             async move {
                 saved.await;

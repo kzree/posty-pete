@@ -13,6 +13,7 @@ pub mod jobs;
 mod json_dir;
 pub mod navigation;
 pub mod settings;
+pub mod test_suite;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 

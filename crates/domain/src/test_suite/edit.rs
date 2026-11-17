@@ -3,7 +3,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use super::{LoadEndpoint, RequestRef, Step, SuiteKind, SuiteType, TestSuite};
-use crate::environment::unique_name;
+use crate::{collection::Collection, environment::unique_name};
 
 pub fn find(suites: &[Arc<TestSuite>], id: Uuid) -> Option<&TestSuite> {
     suites
@@ -96,6 +96,22 @@ pub fn delete_for_collection(suites: &mut Vec<Arc<TestSuite>>, collection_id: Uu
         keep
     });
     deleted
+}
+
+/// Makes the suites whose collection isn't in `collections` standalone.
+/// Returns their ids.
+pub fn detach_orphans(suites: &mut [Arc<TestSuite>], collections: &[Arc<Collection>]) -> Vec<Uuid> {
+    let mut detached = Vec::new();
+    for suite in suites.iter_mut() {
+        let orphaned = suite
+            .collection_id
+            .is_some_and(|id| !collections.iter().any(|c| c.id == id));
+        if orphaned {
+            Arc::make_mut(suite).collection_id = None;
+            detached.push(suite.id);
+        }
+    }
+    detached
 }
 
 /// Appends a step running `request`. Returns its id, or `None`, changing
@@ -409,6 +425,30 @@ mod tests {
         let left: Vec<_> = suites.iter().map(|suite| suite.id).collect();
         assert_eq!(left, [standalone, elsewhere]);
         assert!(delete_for_collection(&mut suites, collection).is_empty());
+    }
+
+    #[test]
+    fn detach_orphans_makes_suites_of_missing_collections_standalone() {
+        let collection = Arc::new(Collection::new("Pets"));
+        let mut suites = Vec::new();
+        let kept = create(&mut suites, SuiteType::Api, Some(collection.id));
+        let standalone = create(&mut suites, SuiteType::Api, None);
+        let orphan = create(&mut suites, SuiteType::Load, Some(Uuid::new_v4()));
+        let before = suites.clone();
+
+        assert_eq!(
+            detach_orphans(&mut suites, std::slice::from_ref(&collection)),
+            [orphan]
+        );
+        assert_eq!(find(&suites, orphan).unwrap().collection_id, None);
+        assert_eq!(
+            find(&suites, kept).unwrap().collection_id,
+            Some(collection.id)
+        );
+        assert!(Arc::ptr_eq(&suites[0], &before[0]));
+        assert!(Arc::ptr_eq(&suites[1], &before[1]));
+        assert_eq!(find(&suites, standalone).unwrap().collection_id, None);
+        assert!(detach_orphans(&mut suites, &[collection]).is_empty());
     }
 
     #[test]
