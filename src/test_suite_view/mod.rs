@@ -3,7 +3,7 @@ use std::{collections::HashMap, sync::Arc};
 use domain::{
     collection::Collection,
     environment::Environment,
-    test_suite::{EnvironmentOverride, RequestRef, SuiteKind, SuiteType, TestSuite},
+    test_suite::{EnvironmentOverride, RequestRef, RunProgress, SuiteKind, SuiteType, TestSuite},
 };
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement, IntoElement,
@@ -28,6 +28,7 @@ mod generate;
 mod header;
 mod options;
 mod request_picker;
+mod run;
 mod step_details;
 mod steps;
 mod typed;
@@ -41,6 +42,9 @@ pub enum TestSuiteViewEvent {
     ManageEnvironments(Uuid),
     /// Open the shared environments, with this one selected if given.
     ManageSharedEnvironments(Option<Uuid>),
+    /// Run the suite shown, as edited.
+    Run,
+    Stop,
 }
 
 #[derive(Clone, Debug)]
@@ -90,6 +94,11 @@ pub struct TestSuiteView {
     data_preview: Option<DataFilePreview>,
     /// Why the file picker didn't open.
     picker_error: Option<SharedString>,
+    /// The shown suite's current or last run.
+    run: Option<Arc<RunProgress>>,
+    /// The run iteration whose results the steps show; `None` follows the
+    /// latest.
+    shown_iteration: Option<usize>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -121,6 +130,8 @@ impl TestSuiteView {
             options,
             data_preview: None,
             picker_error: None,
+            run: None,
+            shown_iteration: None,
             _subscriptions: vec![name_sub],
         }
     }
@@ -162,6 +173,8 @@ impl TestSuiteView {
         if !same {
             self.selected_step = None;
             self.picker_error = None;
+            self.run = None;
+            self.shown_iteration = None;
         }
         self.sync_details(window, cx);
         self.sync_option_inputs(shown_options, window, cx);
@@ -199,7 +212,6 @@ impl TestSuiteView {
 
     /// What a collection suite's run uses instead of the collection's active
     /// environment; `None` for a standalone suite.
-    #[cfg_attr(not(test), expect(dead_code, reason = "runs start in task 143"))]
     pub fn environment_override(&self) -> Option<EnvironmentOverride> {
         let collection = self.suite_collection()?;
         Some(EnvironmentOverride {
@@ -345,6 +357,7 @@ impl TestSuiteView {
             SuiteKind::Api(api) => v_flex()
                 .flex_1()
                 .min_h_0()
+                .children(self.render_run_summary(cx))
                 .child(self.render_options(&api.options, cx))
                 .child(
                     div()

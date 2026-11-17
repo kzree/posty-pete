@@ -13,6 +13,7 @@ mod data_file;
 mod edit;
 mod extraction;
 mod generate;
+mod progress;
 mod references;
 mod run;
 
@@ -29,6 +30,7 @@ pub use edit::{
 };
 pub use extraction::{ExtractSource, Extraction, extract_all};
 pub use generate::{add_steps, generated_step, generated_steps};
+pub use progress::{RunPhase, RunProgress, StepProgress, Tally, duration_text};
 pub use references::{BrokenReference, ReferenceProblem, references};
 pub use run::{
     CheckOutcome, DELETED_REQUEST, EnvironmentOverride, ExtractedValue, PREVIEW_BODY_BYTES,

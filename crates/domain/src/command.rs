@@ -16,6 +16,8 @@ pub enum Command {
     NewSharedEnvironment,
     NewApiTestSuite,
     NewLoadTest,
+    RunTestSuite,
+    StopTestSuite,
     ImportOpenApi,
     Back,
     Forward,
@@ -31,7 +33,7 @@ pub enum Command {
 
 impl Command {
     /// In palette order.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 24] = [
         Self::NewRequest,
         Self::Save,
         Self::SaveAs,
@@ -43,6 +45,8 @@ impl Command {
         Self::NewSharedEnvironment,
         Self::NewApiTestSuite,
         Self::NewLoadTest,
+        Self::RunTestSuite,
+        Self::StopTestSuite,
         Self::ImportOpenApi,
         Self::Back,
         Self::Forward,
@@ -70,6 +74,8 @@ impl Command {
             Self::NewSharedEnvironment => "New shared environment",
             Self::NewApiTestSuite => crate::test_suite::NEW_API_SUITE_NAME,
             Self::NewLoadTest => crate::test_suite::NEW_LOAD_TEST_NAME,
+            Self::RunTestSuite => "Run test suite",
+            Self::StopTestSuite => "Stop test suite",
             Self::ImportOpenApi => "Import from OpenAPI",
             Self::Back => "Back",
             Self::Forward => "Forward",
@@ -98,6 +104,8 @@ impl Command {
             Self::NewSharedEnvironment => &["create", "add", "variables", "global"],
             Self::NewApiTestSuite => &["create", "add", "tests", "steps", "checks"],
             Self::NewLoadTest => &["create", "add", "tests", "performance", "stress"],
+            Self::RunTestSuite => &["start", "execute", "api", "steps", "checks"],
+            Self::StopTestSuite => &["cancel", "abort", "api", "steps"],
             Self::ImportOpenApi => &[
                 "swagger",
                 "spec",
@@ -126,6 +134,8 @@ impl Command {
             Self::SaveAs | Self::FocusUrl => state.editor_shown,
             Self::SendRequest => state.editor_shown && state.has_url && !state.sending,
             Self::CancelRequest => state.sending,
+            Self::RunTestSuite => state.api_suite_shown && !state.suite_running,
+            Self::StopTestSuite => state.suite_running,
             Self::Revert => state.editor_shown && state.dirty,
             Self::NewEnvironment => state.in_collection,
             Self::Back => state.can_go_back,
@@ -176,6 +186,10 @@ pub struct CommandState {
     pub can_go_forward: bool,
     /// The main pane shows a collection or one of its requests.
     pub in_collection: bool,
+    /// The main pane shows an API test suite.
+    pub api_suite_shown: bool,
+    /// The suite the main pane shows is running.
+    pub suite_running: bool,
 }
 
 /// The commands that can run in `state`, in palette order.
@@ -298,8 +312,8 @@ mod tests {
     }
 
     fn every_state() -> impl Iterator<Item = CommandState> {
-        (0u8..=u8::MAX).map(|bits| {
-            let bit = |n: u8| bits & (1 << n) != 0;
+        (0u16..1 << 10).map(|bits| {
+            let bit = |n: u16| bits & (1 << n) != 0;
             CommandState {
                 editor_shown: bit(0),
                 draft: bit(1),
@@ -309,6 +323,8 @@ mod tests {
                 can_go_back: bit(5),
                 can_go_forward: bit(6),
                 in_collection: bit(7),
+                api_suite_shown: bit(8),
+                suite_running: bit(9),
             }
         })
     }
@@ -364,5 +380,21 @@ mod tests {
         assert!(Command::Back.is_available(&all));
         assert!(Command::Forward.is_available(&all));
         assert!(Command::NewEnvironment.is_available(&all));
+    }
+
+    #[test]
+    fn running_a_suite_needs_an_api_suite_page_and_stop_a_run() {
+        for state in every_state() {
+            assert_eq!(
+                Command::RunTestSuite.is_available(&state),
+                state.api_suite_shown && !state.suite_running,
+                "{state:?}"
+            );
+            assert_eq!(
+                Command::StopTestSuite.is_available(&state),
+                state.suite_running,
+                "{state:?}"
+            );
+        }
     }
 }

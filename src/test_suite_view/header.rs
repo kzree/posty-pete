@@ -6,13 +6,7 @@ use domain::{
     test_suite::{STANDALONE, TestSuite},
 };
 use gpui::{Context, IntoElement, ParentElement, Rems, SharedString, Styled, div, px, rems};
-use gpui_component::{
-    ActiveTheme, Disableable, IconName, Sizable,
-    button::{Button, ButtonVariants},
-    h_flex,
-    input::Input,
-    v_flex,
-};
+use gpui_component::{ActiveTheme, Sizable, h_flex, input::Input, v_flex};
 
 use super::{TestSuiteView, TestSuiteViewEvent, type_label};
 use crate::ui::{
@@ -51,15 +45,7 @@ impl TestSuiteView {
                     )
                     .child(div().flex_1())
                     .children(self.environment_picker(cx))
-                    .child(
-                        Button::new("test-suite-run")
-                            .primary()
-                            .small()
-                            .icon(IconName::Play)
-                            .label("Run")
-                            .tooltip("Running suites comes in a later version")
-                            .disabled(true),
-                    ),
+                    .child(self.render_run_button(cx)),
             )
             .child(
                 h_flex()

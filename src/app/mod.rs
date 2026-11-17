@@ -19,6 +19,7 @@ mod routes;
 mod save;
 mod send;
 mod spec_update;
+mod test_runs;
 mod test_suites;
 
 use std::cell::Cell;
@@ -140,6 +141,7 @@ pub struct Workspace {
     closing: bool,
     command_palette_subscription: Option<Subscription>,
     pending: Option<send::PendingSend>,
+    test_runs: test_runs::TestRuns,
     left_panel: LeftPanelState,
     main_layout: Entity<ResizableState>,
     request_response_layout: Entity<ResizableState>,
@@ -257,6 +259,7 @@ impl Workspace {
             closing: false,
             command_palette_subscription: None,
             pending: None,
+            test_runs: test_runs::TestRuns::default(),
             left_panel,
             main_layout: cx.new(|_| ResizableState::default()),
             request_response_layout: cx.new(|_| ResizableState::default()),

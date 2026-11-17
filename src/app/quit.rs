@@ -7,7 +7,10 @@ use uuid::Uuid;
 use super::Workspace;
 use crate::{
     actions::Quit,
-    ui::retry_dialog::{RetryChoice, RetryDialog, open_retry_dialog},
+    ui::{
+        confirm_dialog::open_confirm_dialog,
+        retry_dialog::{RetryChoice, RetryDialog, open_retry_dialog},
+    },
 };
 
 /// How long closing waits for queued collection, shared environment and test suite saves.
@@ -63,7 +66,7 @@ impl Workspace {
             return;
         }
         self.confirm_discard(
-            |this, window, cx| this.close(Close::App, window, cx),
+            |this, window, cx| this.confirm_stopping_runs(Close::App, window, cx),
             window,
             cx,
         );
@@ -81,11 +84,44 @@ impl Workspace {
             return false;
         }
         self.confirm_discard(
-            |this, window, cx| this.close(Close::Window, window, cx),
+            |this, window, cx| this.confirm_stopping_runs(Close::Window, window, cx),
             window,
             cx,
         );
         false
+    }
+
+    /// Asks first if closing would stop test suite runs.
+    fn confirm_stopping_runs(&mut self, close: Close, window: &mut Window, cx: &mut Context<Self>) {
+        let running = self.test_runs.running();
+        if running.is_empty() {
+            return self.close(close, window, cx);
+        }
+        let suites = self.test_suites.read(cx);
+        let names: Vec<String> = running
+            .iter()
+            .filter_map(|&id| suites.get(id).map(|suite| suite.name.clone()))
+            .collect();
+        let (verb, confirm_label) = match close {
+            Close::Window => ("close", "Stop and close"),
+            Close::App => ("quit", "Stop and quit"),
+        };
+        let this = cx.weak_entity();
+        open_confirm_dialog(
+            "Stop running tests?",
+            running_description(&names, verb),
+            confirm_label,
+            move |window, cx| {
+                let this = this.clone();
+                // After the alert has closed, as closing may open a dialog.
+                window.defer(cx, move |window, cx| {
+                    this.update(cx, |this, cx| this.close(close, window, cx))
+                        .ok();
+                });
+            },
+            window,
+            cx,
+        );
     }
 
     /// Closes once the collection, shared environment and test suite saves are on disk,
@@ -243,6 +279,17 @@ impl Workspace {
     }
 }
 
+/// E.g. "“Smoke” is still running. If you quit now, the run stops."
+fn running_description(names: &[String], verb: &str) -> String {
+    match names {
+        [name] => format!("“{name}” is still running. If you {verb} now, the run stops."),
+        _ => format!(
+            "{} test suites are still running. If you {verb} now, their runs stop.",
+            names.len()
+        ),
+    }
+}
+
 /// E.g. "The collection “Pets” couldn't be saved. If you quit now, …".
 fn unsaved_description(items: &[String], verb: &str) -> String {
     let named = if items.len() > NAMED_UNSAVED {
@@ -273,6 +320,18 @@ mod tests {
 
     fn items(n: usize) -> Vec<String> {
         (1..=n).map(|i| format!("the collection “{i}”")).collect()
+    }
+
+    #[test]
+    fn describes_the_runs_closing_stops() {
+        assert_eq!(
+            running_description(&["Smoke".into()], "quit"),
+            "“Smoke” is still running. If you quit now, the run stops."
+        );
+        assert_eq!(
+            running_description(&["Smoke".into(), "Checkout".into()], "close"),
+            "2 test suites are still running. If you close now, their runs stop."
+        );
     }
 
     #[test]

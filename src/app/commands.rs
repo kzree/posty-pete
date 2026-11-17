@@ -21,6 +21,11 @@ impl Workspace {
             can_go_back: self.can_go(Direction::Back, cx),
             can_go_forward: self.can_go(Direction::Forward, cx),
             in_collection: self.current_collection().is_some(),
+            api_suite_shown: self.current_test_suite().is_some()
+                && self.test_suite_view.read(cx).can_run(),
+            suite_running: self
+                .current_test_suite()
+                .is_some_and(|id| self.test_runs.is_running(id)),
         }
     }
 
@@ -70,6 +75,8 @@ impl Workspace {
             Command::NewSharedEnvironment => self.add_shared_environment(window, cx),
             Command::NewApiTestSuite => self.create_test_suite(SuiteType::Api, None, window, cx),
             Command::NewLoadTest => self.create_test_suite(SuiteType::Load, None, window, cx),
+            Command::RunTestSuite => self.run_shown_suite(window, cx),
+            Command::StopTestSuite => self.stop_shown_suite(),
             _ => {}
         }
     }

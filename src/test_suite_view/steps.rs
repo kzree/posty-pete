@@ -260,7 +260,8 @@ impl TestSuiteView {
                 .aria_label("Steps")
                 .children(rows.into_iter().enumerate().map(|(index, row)| {
                     let is_selected = selected == Some(row.id);
-                    render_row(index, count, row, is_selected, &view, cx)
+                    let progress = self.step_progress(row.id);
+                    render_row(index, count, row, is_selected, progress, &view, cx)
                 }))
                 .into_any_element()
         };
@@ -283,6 +284,7 @@ impl TestSuiteView {
                             .font_semibold()
                             .child("Steps"),
                     )
+                    .children(self.render_iteration_switcher(cx))
                     .child(div().flex_1())
                     .child(
                         Button::new("test-suite-generate-steps")

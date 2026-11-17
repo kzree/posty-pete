@@ -35,6 +35,7 @@ impl Workspace {
     fn test_suites_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.refresh_tests_panel(window, cx);
         self.prune_recents(cx);
+        self.prune_test_runs(cx);
         if !self.route_exists(self.current_route(), cx) {
             self.replace_route(self.editor_route(), window, cx);
         } else {
@@ -93,6 +94,8 @@ impl Workspace {
             TestSuiteViewEvent::ManageSharedEnvironments(id) => {
                 self.open_shared_environments(*id, window, cx)
             }
+            TestSuiteViewEvent::Run => self.run_shown_suite(window, cx),
+            TestSuiteViewEvent::Stop => self.stop_shown_suite(),
         }
     }
 
@@ -176,6 +179,7 @@ impl Workspace {
         };
         self.test_suite_view
             .update(cx, |view, cx| view.show(id, shown, window, cx));
+        self.sync_test_run(cx);
     }
 
     /// Brings the suite page in line with the stored suites and collections.

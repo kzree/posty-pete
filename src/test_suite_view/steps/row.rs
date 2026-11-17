@@ -1,4 +1,7 @@
-use domain::{request::HttpMethod, test_suite::ReferenceProblem};
+use domain::{
+    request::HttpMethod,
+    test_suite::{ReferenceProblem, StepProgress},
+};
 use gpui::{
     AnyElement, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement, Pixels,
     Point, Render, Role, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div,
@@ -16,7 +19,7 @@ use uuid::Uuid;
 
 use super::StepRow;
 use crate::{
-    test_suite_view::{TestSuiteView, TestSuiteViewEvent},
+    test_suite_view::{TestSuiteView, TestSuiteViewEvent, run::step_status},
     ui::{
         context_menu::{emit_item, update_item},
         method_label::method_label,
@@ -60,6 +63,7 @@ pub(super) fn render_row(
     count: usize,
     row: StepRow,
     selected: bool,
+    progress: Option<StepProgress>,
     view: &WeakEntity<TestSuiteView>,
     cx: &mut Context<TestSuiteView>,
 ) -> AnyElement {
@@ -159,6 +163,7 @@ pub(super) fn render_row(
                 .text_color(muted)
                 .child(check_count(row.checks)),
         )
+        .children(progress.map(|progress| step_status(progress, cx)))
         .child(
             Button::new(("test-suite-step-menu", index))
                 .ghost()

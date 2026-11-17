@@ -61,7 +61,9 @@ pub fn action(command: Command) -> Option<Box<dyn Action>> {
         | Command::NewEnvironment
         | Command::NewSharedEnvironment
         | Command::NewApiTestSuite
-        | Command::NewLoadTest => {
+        | Command::NewLoadTest
+        | Command::RunTestSuite
+        | Command::StopTestSuite => {
             return None;
         }
     };
@@ -219,7 +221,9 @@ mod tests {
                 Command::NewEnvironment,
                 Command::NewSharedEnvironment,
                 Command::NewApiTestSuite,
-                Command::NewLoadTest
+                Command::NewLoadTest,
+                Command::RunTestSuite,
+                Command::StopTestSuite
             ]
         );
     }
