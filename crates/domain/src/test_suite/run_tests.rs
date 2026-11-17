@@ -180,7 +180,13 @@ fn steps_run_in_order_and_disabled_ones_are_skipped() {
 
     let events = run_all(suite(steps), context(collection));
 
-    assert!(matches!(events[0], RunEvent::Started { steps: 3 }));
+    assert!(matches!(
+        events[0],
+        RunEvent::Started {
+            steps: 3,
+            iterations: 1
+        }
+    ));
     let started: Vec<usize> = events
         .iter()
         .filter_map(|event| match event {
@@ -496,4 +502,217 @@ fn resolve_uses_the_active_environment_or_the_override_with_run_variables_on_top
         ..reference
     };
     assert!(context.resolve(deleted, &none).is_none());
+}
+
+fn with_options(steps: Vec<Step>, repeat: u32, delay_ms: u32) -> ApiSuite {
+    ApiSuite {
+        steps,
+        options: crate::test_suite::ApiOptions {
+            repeat,
+            delay_ms,
+            data_file: None,
+        },
+    }
+}
+
+#[test]
+fn the_delay_goes_between_enabled_steps_only() {
+    let (addr, _) = serve(|_| Some(OK.into()));
+    let (three, refs) = collection(addr, &["/a", "/b", "/c"]);
+    let mut steps: Vec<Step> = refs.into_iter().map(Step::new).collect();
+    steps[1].enabled = false;
+
+    let events = run_all(with_options(steps, 2, 50), context(three));
+
+    assert_eq!(results(&events).len(), 6);
+    // Four enabled steps, three gaps; the skipped steps add none.
+    assert!(finished(&events).duration >= Duration::from_millis(150));
+
+    let (addr, _) = serve(|_| Some(OK.into()));
+    let (single, refs) = collection(addr, &["/a"]);
+    let events = run_all(
+        with_options(vec![Step::new(refs[0])], 1, 10_000),
+        context(single),
+    );
+    assert!(finished(&events).duration < Duration::from_secs(5));
+}
+
+#[test]
+fn cancelling_during_the_delay_stops_the_run_at_once() {
+    let (addr, seen) = serve(|_| Some(OK.into()));
+    let (collection, refs) = collection(addr, &["/a", "/b"]);
+    let steps = refs.into_iter().map(Step::new).collect();
+
+    let (handle, mut events) = spawn_api_run(
+        client(),
+        with_options(steps, 1, 10_000),
+        context(collection),
+    );
+    let mut received = Vec::new();
+    while !matches!(received.last(), Some(RunEvent::StepFinished(_))) {
+        received.push(block_on(events.next()).unwrap());
+    }
+    let start = Instant::now();
+    handle.cancel();
+    received.extend(block_on(events.collect::<Vec<_>>()));
+    assert!(start.elapsed() < Duration::from_secs(2));
+
+    assert!(matches!(received.last(), Some(RunEvent::Cancelled(_))));
+    assert_eq!(results(&received).len(), 1);
+    let paths: Vec<String> = heads(&seen)
+        .iter()
+        .map(|h| requested(h).to_owned())
+        .collect();
+    assert_eq!(paths, ["/a"]);
+}
+
+#[test]
+fn repeat_runs_every_iteration_with_fresh_run_variables() {
+    let (addr, seen) = serve(|path| match path {
+        "/login" => Some(json(r#"{"token": "abc"}"#)),
+        _ => Some(OK.into()),
+    });
+    let (mut collection, refs) = collection(addr, &["/login", "/me"]);
+    collection.variables.push(row("token", "stale"));
+    collection.auth = Auth::Bearer {
+        token: "{{token}}".into(),
+    };
+    let mut login = Step::new(refs[0]);
+    login.extract = vec![Extraction::new(
+        "token",
+        ExtractSource::JsonPath {
+            path: "$.token".into(),
+        },
+    )];
+
+    let events = run_all(
+        with_options(vec![login, Step::new(refs[1])], 3, 0),
+        context(collection),
+    );
+
+    assert!(matches!(
+        events[0],
+        RunEvent::Started {
+            steps: 2,
+            iterations: 3
+        }
+    ));
+    let iterations: Vec<usize> = events
+        .iter()
+        .filter_map(|event| match event {
+            RunEvent::IterationStarted { iteration } => Some(*iteration),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(iterations, [0, 1, 2]);
+    let started: Vec<(usize, usize)> = events
+        .iter()
+        .filter_map(|event| match event {
+            RunEvent::StepStarted {
+                iteration, index, ..
+            } => Some((*iteration, *index)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(started, [(0, 0), (0, 1), (1, 0), (1, 1), (2, 0), (2, 1)]);
+    let finished_steps: Vec<(usize, usize)> = results(&events)
+        .iter()
+        .map(|r| (r.iteration, r.index))
+        .collect();
+    assert_eq!(finished_steps, started);
+
+    let tokens: Vec<&str> = heads(&seen)
+        .iter()
+        .map(|head| {
+            if head.contains("Bearer stale") {
+                "stale"
+            } else if head.contains("Bearer abc") {
+                "abc"
+            } else {
+                panic!("{head}")
+            }
+        })
+        .collect();
+    assert_eq!(tokens, ["stale", "abc", "stale", "abc", "stale", "abc"]);
+    let summary = finished(&events);
+    assert_eq!((summary.passed, summary.failed), (6, 0));
+    assert_eq!(
+        summary.variables,
+        RunVariables::from([("token".into(), "abc".into())])
+    );
+}
+
+#[test]
+fn zero_repeat_runs_once() {
+    let (addr, _) = serve(|_| Some(OK.into()));
+    let (collection, refs) = collection(addr, &["/a"]);
+    let events = run_all(
+        with_options(vec![Step::new(refs[0])], 0, 0),
+        context(collection),
+    );
+    assert!(matches!(events[0], RunEvent::Started { iterations: 1, .. }));
+    assert_eq!(finished(&events).passed, 1);
+}
+
+#[test]
+fn a_single_step_uses_the_given_variables_and_returns_a_step_result() {
+    let (addr, seen) = serve(|_| Some(json(r#"{"id": 7}"#)));
+    let (mut collection, refs) = collection(addr, &["/a", "/me"]);
+    collection.variables.push(row("token", "stale"));
+    collection.auth = Auth::Bearer {
+        token: "{{token}}".into(),
+    };
+    let mut step = Step::new(refs[1]);
+    step.enabled = false;
+    step.checks = vec![Check::StatusEquals { status: 200 }];
+    step.extract = vec![Extraction::new(
+        "id",
+        ExtractSource::JsonPath {
+            path: "$.id".into(),
+        },
+    )];
+    let step_id = step.id;
+    let variables = RunVariables::from([("token".into(), "kept".into())]);
+
+    let (handle, result) =
+        spawn_single_step(client(), step, 1, context(collection), variables.clone());
+    let result = block_on(result).unwrap();
+    drop(handle);
+
+    assert_eq!(
+        (result.iteration, result.index, result.step_id),
+        (0, 1, step_id)
+    );
+    assert_eq!(result.name, "GET /me");
+    assert_eq!(result.state, StepState::Passed);
+    assert_eq!(result.extracted[0].value, Ok("7".into()));
+    let head = seen.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(requested(&head), "/me");
+    assert!(head.contains("authorization: Bearer kept"), "{head}");
+
+    let mut kept = variables;
+    result.set_variables(&mut kept);
+    assert_eq!(kept.get("id").map(String::as_str), Some("7"));
+}
+
+#[test]
+fn cancelling_a_single_step_aborts_its_request() {
+    let (addr, seen) = serve(|_| None);
+    let (collection, refs) = collection(addr, &["/hang"]);
+
+    let (handle, result) = spawn_single_step(
+        client(),
+        Step::new(refs[0]),
+        0,
+        context(collection),
+        RunVariables::new(),
+    );
+    assert_eq!(
+        requested(&seen.recv_timeout(Duration::from_secs(5)).unwrap()),
+        "/hang"
+    );
+    handle.cancel();
+
+    assert!(block_on(result).is_err());
+    assert_eq!(seen.recv_timeout(Duration::from_secs(2)).unwrap(), CLOSED);
 }

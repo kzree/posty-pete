@@ -3,6 +3,7 @@
 
 use std::{
     collections::BTreeMap,
+    future::Future,
     pin::pin,
     sync::Arc,
     time::{Duration, Instant},
@@ -55,8 +56,15 @@ pub struct EnvironmentOverride {
 pub enum RunEvent {
     Started {
         steps: usize,
+        /// How many times the steps run (the suite's repeat).
+        iterations: usize,
+    },
+    /// Run variables start empty in each iteration.
+    IterationStarted {
+        iteration: usize,
     },
     StepStarted {
+        iteration: usize,
         index: usize,
         step_id: Uuid,
     },
@@ -81,6 +89,8 @@ pub enum StepState {
 
 #[derive(Clone, Debug)]
 pub struct StepResult {
+    /// 0 for a single step.
+    pub iteration: usize,
     pub index: usize,
     pub step_id: Uuid,
     /// The step's name, or its request's.
@@ -127,7 +137,7 @@ pub struct RunSummary {
     pub failed: usize,
     pub skipped: usize,
     pub duration: Duration,
-    /// For running single steps after the run.
+    /// The last iteration's, for running single steps after the run.
     pub variables: RunVariables,
 }
 
@@ -153,6 +163,27 @@ pub fn spawn_api_run(
     (RunHandle { _cancel: cancel_tx }, events)
 }
 
+/// Runs one step on its own (even a disabled one) with `variables`, the
+/// last run's. `index` is the step's place in the suite. The receiver gets
+/// the result, or is cancelled when the handle is.
+pub fn spawn_single_step(
+    client: reqwest::Client,
+    step: Step,
+    index: usize,
+    context: RunContext,
+    variables: RunVariables,
+) -> (RunHandle, oneshot::Receiver<StepResult>) {
+    let (result_tx, result) = oneshot::channel();
+    let (cancel_tx, mut cancel) = oneshot::channel();
+    http::runtime().spawn(async move {
+        let step_run = run_step(&client, &context, 0, index, &step, &variables);
+        if let Some(step_result) = until_cancelled(step_run, &mut cancel).await {
+            let _ = result_tx.send(step_result);
+        }
+    });
+    (RunHandle { _cancel: cancel_tx }, result)
+}
+
 impl RunContext {
     /// The saved request's name and what sending it from the editor would
     /// send, with `variables` on top. `None` if it was deleted.
@@ -176,7 +207,7 @@ impl RunContext {
 }
 
 impl StepResult {
-    fn new(index: usize, step: &Step, name: &str, state: StepState) -> Self {
+    fn new(iteration: usize, index: usize, step: &Step, name: &str, state: StepState) -> Self {
         let name = step
             .name
             .as_deref()
@@ -184,6 +215,7 @@ impl StepResult {
             .filter(|name| !name.is_empty())
             .unwrap_or(name);
         Self {
+            iteration,
             index,
             step_id: step.id,
             name: name.to_owned(),
@@ -221,6 +253,17 @@ fn cancelled(cancel: &mut oneshot::Receiver<()>) -> bool {
     !matches!(cancel.try_recv(), Ok(None))
 }
 
+/// `None` if the handle was cancelled or dropped first; `future` is dropped.
+async fn until_cancelled<F: Future>(
+    future: F,
+    cancel: &mut oneshot::Receiver<()>,
+) -> Option<F::Output> {
+    match select(pin!(future), cancel).await {
+        Either::Left((output, _)) => Some(output),
+        Either::Right(_) => None,
+    }
+}
+
 async fn run(
     client: reqwest::Client,
     suite: ApiSuite,
@@ -234,39 +277,62 @@ async fn run(
     };
     let start = Instant::now();
     let mut summary = RunSummary::default();
+    let iterations = suite.options.repeat.max(1) as usize;
+    let delay = Duration::from_millis(suite.options.delay_ms.into());
+    // The delay goes between enabled steps, across iterations too.
+    let mut first_send = true;
     emit(RunEvent::Started {
         steps: suite.steps.len(),
+        iterations,
     });
-    for (index, step) in suite.steps.iter().enumerate() {
+    for iteration in 0..iterations {
         if cancelled(&mut cancel) {
             return cancel_run(summary, start, emit);
         }
-        let result = if step.enabled {
-            emit(RunEvent::StepStarted {
-                index,
-                step_id: step.id,
-            });
-            let finished = {
-                let step_run = pin!(run_step(&client, &context, index, step, &summary.variables));
-                match select(step_run, &mut cancel).await {
-                    Either::Left((result, _)) => Some(result),
-                    Either::Right(_) => None,
-                }
-            };
-            match finished {
-                Some(result) => result,
-                None => return cancel_run(summary, start, emit),
+        summary.variables.clear();
+        emit(RunEvent::IterationStarted { iteration });
+        for (index, step) in suite.steps.iter().enumerate() {
+            if cancelled(&mut cancel) {
+                return cancel_run(summary, start, emit);
             }
-        } else {
-            let name = step
-                .request
-                .find(&context.collections)
-                .map_or(DELETED_REQUEST_NAME, |(_, saved)| saved.name.as_str());
-            StepResult::new(index, step, name, StepState::Skipped)
-        };
-        summary.count(result.state);
-        result.set_variables(&mut summary.variables);
-        emit(RunEvent::StepFinished(result));
+            let result = if step.enabled {
+                if !first_send
+                    && !delay.is_zero()
+                    && until_cancelled(tokio::time::sleep(delay), &mut cancel)
+                        .await
+                        .is_none()
+                {
+                    return cancel_run(summary, start, emit);
+                }
+                first_send = false;
+                emit(RunEvent::StepStarted {
+                    iteration,
+                    index,
+                    step_id: step.id,
+                });
+                let step_run = run_step(
+                    &client,
+                    &context,
+                    iteration,
+                    index,
+                    step,
+                    &summary.variables,
+                );
+                match until_cancelled(step_run, &mut cancel).await {
+                    Some(result) => result,
+                    None => return cancel_run(summary, start, emit),
+                }
+            } else {
+                let name = step
+                    .request
+                    .find(&context.collections)
+                    .map_or(DELETED_REQUEST_NAME, |(_, saved)| saved.name.as_str());
+                StepResult::new(iteration, index, step, name, StepState::Skipped)
+            };
+            summary.count(result.state);
+            result.set_variables(&mut summary.variables);
+            emit(RunEvent::StepFinished(result));
+        }
     }
     summary.duration = start.elapsed();
     emit(RunEvent::Finished(summary));
@@ -282,17 +348,24 @@ fn cancel_run(mut summary: RunSummary, start: Instant, emit: impl Fn(RunEvent)) 
 async fn run_step(
     client: &reqwest::Client,
     context: &RunContext,
+    iteration: usize,
     index: usize,
     step: &Step,
     variables: &RunVariables,
 ) -> StepResult {
     let start = Instant::now();
     let Some((name, request)) = context.resolve(step.request, variables) else {
-        let mut result = StepResult::new(index, step, DELETED_REQUEST_NAME, StepState::Error);
+        let mut result = StepResult::new(
+            iteration,
+            index,
+            step,
+            DELETED_REQUEST_NAME,
+            StepState::Error,
+        );
         result.error = Some(SendError::new(DELETED_REQUEST));
         return result;
     };
-    let mut result = StepResult::new(index, step, name, StepState::Error);
+    let mut result = StepResult::new(iteration, index, step, name, StepState::Error);
     let response = match http::send(client.clone(), request).await {
         Ok(response) => response,
         Err(error) => {

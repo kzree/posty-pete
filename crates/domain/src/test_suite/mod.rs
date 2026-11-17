@@ -24,7 +24,7 @@ pub use references::{BrokenReference, ReferenceProblem, references};
 pub use run::{
     CheckOutcome, DELETED_REQUEST, EnvironmentOverride, ExtractedValue, PREVIEW_BODY_BYTES,
     ResponsePreview, RunContext, RunEvent, RunEvents, RunHandle, RunSummary, RunVariables,
-    StepResult, StepState, spawn_api_run,
+    StepResult, StepState, spawn_api_run, spawn_single_step,
 };
 
 pub const NEW_API_SUITE_NAME: &str = "New API test suite";
