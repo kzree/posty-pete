@@ -1,6 +1,10 @@
 //! `{{name}}` references and their substitution.
 
-use std::{borrow::Cow, collections::HashMap, ops::Range};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, HashMap},
+    ops::Range,
+};
 
 use super::{
     request::{Auth, Body, KeyValue, RawText, Request},
@@ -99,6 +103,23 @@ impl<L: Lookup + ?Sized> Lookup for &L {
 impl<L: Lookup> Lookup for Option<L> {
     fn value(&self, name: &str) -> Option<&str> {
         self.as_ref()?.value(name)
+    }
+}
+
+/// Values set by name, such as a test run's variables.
+impl Lookup for BTreeMap<String, String> {
+    fn value(&self, name: &str) -> Option<&str> {
+        self.get(name).map(String::as_str)
+    }
+}
+
+/// Looks names up in the first, then in the second.
+#[derive(Clone, Copy, Debug)]
+pub struct Chain<A, B>(pub A, pub B);
+
+impl<A: Lookup, B: Lookup> Lookup for Chain<A, B> {
+    fn value(&self, name: &str) -> Option<&str> {
+        self.0.value(name).or_else(|| self.1.value(name))
     }
 }
 

@@ -1,0 +1,370 @@
+//! Runs an API suite's steps in order on the HTTP runtime, reporting
+//! progress over a channel.
+
+use std::{
+    collections::BTreeMap,
+    pin::pin,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use futures::{
+    channel::{mpsc, oneshot},
+    future::{Either, select},
+};
+use uuid::Uuid;
+
+use super::{ApiSuite, Check, CheckResult, Extraction, RequestRef, Step, check_all, extract_all};
+use crate::{
+    body_format::BodyFormat, collection::Collection, environment::Environment,
+    environment_selection::EnvironmentSelection, http, request::Request, response::Response,
+    send_error::SendError,
+};
+
+/// Values extracted during a run, by name. They win over every environment.
+pub type RunVariables = BTreeMap<String, String>;
+
+pub type RunEvents = mpsc::UnboundedReceiver<RunEvent>;
+
+/// How much of a response body a step result keeps.
+pub const PREVIEW_BODY_BYTES: usize = 64 * 1024;
+
+pub const DELETED_REQUEST: &str = "Request was deleted";
+
+const DELETED_REQUEST_NAME: &str = "Deleted request";
+
+/// What steps resolve against, as it was when the run started.
+#[derive(Clone, Debug, Default)]
+pub struct RunContext {
+    pub collections: Vec<Arc<Collection>>,
+    pub shared: Vec<Arc<Environment>>,
+    /// Each collection's active environment.
+    pub selection: EnvironmentSelection,
+    pub environment: Option<EnvironmentOverride>,
+}
+
+/// Runs a collection's requests with `environment_id` (`None`: no
+/// environment) instead of its active environment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EnvironmentOverride {
+    pub collection_id: Uuid,
+    pub environment_id: Option<Uuid>,
+}
+
+#[derive(Clone, Debug)]
+pub enum RunEvent {
+    Started {
+        steps: usize,
+    },
+    StepStarted {
+        index: usize,
+        step_id: Uuid,
+    },
+    /// Also sent, without `StepStarted`, for a skipped step.
+    StepFinished(StepResult),
+    Finished(RunSummary),
+    /// The last event of a cancelled run; the step in flight has no result.
+    Cancelled(RunSummary),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepState {
+    /// A response, every check passed and every value extracted.
+    Passed,
+    /// A response, but a check failed or a value couldn't be extracted.
+    Failed,
+    /// The step is disabled.
+    Skipped,
+    /// No response: the request was deleted or couldn't be sent.
+    Error,
+}
+
+#[derive(Clone, Debug)]
+pub struct StepResult {
+    pub index: usize,
+    pub step_id: Uuid,
+    /// The step's name, or its request's.
+    pub name: String,
+    pub state: StepState,
+    /// The response time, or how long until the error.
+    pub elapsed: Duration,
+    pub checks: Vec<CheckOutcome>,
+    pub extracted: Vec<ExtractedValue>,
+    pub error: Option<SendError>,
+    pub response: Option<ResponsePreview>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckOutcome {
+    pub label: String,
+    pub result: CheckResult,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtractedValue {
+    pub label: String,
+    pub name: String,
+    /// On an error the variable is left as it was.
+    pub value: Result<String, String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResponsePreview {
+    pub status: u16,
+    pub status_text: String,
+    pub headers: Vec<(String, String)>,
+    /// The display body (JSON pretty-printed, a placeholder for binary),
+    /// cut to [`PREVIEW_BODY_BYTES`].
+    pub body: String,
+    pub body_format: BodyFormat,
+    pub truncated: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RunSummary {
+    pub passed: usize,
+    /// Failed steps and steps with an error.
+    pub failed: usize,
+    pub skipped: usize,
+    pub duration: Duration,
+    /// For running single steps after the run.
+    pub variables: RunVariables,
+}
+
+/// Cancelling or dropping it stops the run: the request in flight is
+/// aborted and [`RunEvent::Cancelled`] is the last event.
+pub struct RunHandle {
+    _cancel: oneshot::Sender<()>,
+}
+
+impl RunHandle {
+    pub fn cancel(self) {}
+}
+
+/// Runs `suite`'s steps in order with `client` (the settings' client).
+pub fn spawn_api_run(
+    client: reqwest::Client,
+    suite: ApiSuite,
+    context: RunContext,
+) -> (RunHandle, RunEvents) {
+    let (events_tx, events) = mpsc::unbounded();
+    let (cancel_tx, cancel) = oneshot::channel();
+    http::runtime().spawn(run(client, suite, context, events_tx, cancel));
+    (RunHandle { _cancel: cancel_tx }, events)
+}
+
+impl RunContext {
+    /// The saved request's name and what sending it from the editor would
+    /// send, with `variables` on top. `None` if it was deleted.
+    pub fn resolve(
+        &self,
+        reference: RequestRef,
+        variables: &RunVariables,
+    ) -> Option<(&str, Request)> {
+        let (collection, saved) = reference.find(&self.collections)?;
+        let environment = match self.environment {
+            Some(o) if o.collection_id == collection.id => o.environment_id,
+            _ => self.selection.active_environment(collection),
+        };
+        let layers = collection.layers(environment, &self.shared);
+        let request = saved
+            .request
+            .clone()
+            .resolved_with_overrides(&layers, variables);
+        Some((&saved.name, request))
+    }
+}
+
+impl StepResult {
+    fn new(index: usize, step: &Step, name: &str, state: StepState) -> Self {
+        let name = step
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or(name);
+        Self {
+            index,
+            step_id: step.id,
+            name: name.to_owned(),
+            state,
+            elapsed: Duration::ZERO,
+            checks: Vec::new(),
+            extracted: Vec::new(),
+            error: None,
+            response: None,
+        }
+    }
+
+    /// Sets the values this step extracted.
+    pub fn set_variables(&self, variables: &mut RunVariables) {
+        for extracted in &self.extracted {
+            if let Ok(value) = &extracted.value {
+                variables.insert(extracted.name.clone(), value.clone());
+            }
+        }
+    }
+}
+
+impl RunSummary {
+    fn count(&mut self, state: StepState) {
+        match state {
+            StepState::Passed => self.passed += 1,
+            StepState::Failed | StepState::Error => self.failed += 1,
+            StepState::Skipped => self.skipped += 1,
+        }
+    }
+}
+
+/// Whether the handle was cancelled or dropped.
+fn cancelled(cancel: &mut oneshot::Receiver<()>) -> bool {
+    !matches!(cancel.try_recv(), Ok(None))
+}
+
+async fn run(
+    client: reqwest::Client,
+    suite: ApiSuite,
+    context: RunContext,
+    events: mpsc::UnboundedSender<RunEvent>,
+    mut cancel: oneshot::Receiver<()>,
+) {
+    let emit = |event| {
+        // The app may have stopped listening; the run goes on until cancelled.
+        let _ = events.unbounded_send(event);
+    };
+    let start = Instant::now();
+    let mut summary = RunSummary::default();
+    emit(RunEvent::Started {
+        steps: suite.steps.len(),
+    });
+    for (index, step) in suite.steps.iter().enumerate() {
+        if cancelled(&mut cancel) {
+            return cancel_run(summary, start, emit);
+        }
+        let result = if step.enabled {
+            emit(RunEvent::StepStarted {
+                index,
+                step_id: step.id,
+            });
+            let finished = {
+                let step_run = pin!(run_step(&client, &context, index, step, &summary.variables));
+                match select(step_run, &mut cancel).await {
+                    Either::Left((result, _)) => Some(result),
+                    Either::Right(_) => None,
+                }
+            };
+            match finished {
+                Some(result) => result,
+                None => return cancel_run(summary, start, emit),
+            }
+        } else {
+            let name = step
+                .request
+                .find(&context.collections)
+                .map_or(DELETED_REQUEST_NAME, |(_, saved)| saved.name.as_str());
+            StepResult::new(index, step, name, StepState::Skipped)
+        };
+        summary.count(result.state);
+        result.set_variables(&mut summary.variables);
+        emit(RunEvent::StepFinished(result));
+    }
+    summary.duration = start.elapsed();
+    emit(RunEvent::Finished(summary));
+}
+
+fn cancel_run(mut summary: RunSummary, start: Instant, emit: impl Fn(RunEvent)) {
+    summary.duration = start.elapsed();
+    emit(RunEvent::Cancelled(summary));
+}
+
+/// Sends `step`'s request and evaluates the response. Dropping the future
+/// aborts the request.
+async fn run_step(
+    client: &reqwest::Client,
+    context: &RunContext,
+    index: usize,
+    step: &Step,
+    variables: &RunVariables,
+) -> StepResult {
+    let start = Instant::now();
+    let Some((name, request)) = context.resolve(step.request, variables) else {
+        let mut result = StepResult::new(index, step, DELETED_REQUEST_NAME, StepState::Error);
+        result.error = Some(SendError::new(DELETED_REQUEST));
+        return result;
+    };
+    let mut result = StepResult::new(index, step, name, StepState::Error);
+    let response = match http::send(client.clone(), request).await {
+        Ok(response) => response,
+        Err(error) => {
+            result.elapsed = start.elapsed();
+            result.error = Some(error);
+            return result;
+        }
+    };
+    result.elapsed = response.elapsed;
+    let (checks, extract) = (step.checks.clone(), step.extract.clone());
+    match tokio::task::spawn_blocking(move || evaluate(&checks, &extract, response)).await {
+        Ok((checks, extracted, preview)) => {
+            let passed =
+                checks.iter().all(|c| c.result.passed) && extracted.iter().all(|e| e.value.is_ok());
+            result.state = if passed {
+                StepState::Passed
+            } else {
+                StepState::Failed
+            };
+            result.checks = checks;
+            result.extracted = extracted;
+            result.response = Some(preview);
+        }
+        Err(error) => result.error = Some(SendError::new(format!("checks failed to run: {error}"))),
+    }
+    result
+}
+
+/// Checks and extractions run on the full body, before the preview takes it.
+fn evaluate(
+    checks: &[Check],
+    extract: &[Extraction],
+    mut response: Response,
+) -> (Vec<CheckOutcome>, Vec<ExtractedValue>, ResponsePreview) {
+    let outcomes = checks
+        .iter()
+        .zip(check_all(checks, &response))
+        .map(|(check, result)| CheckOutcome {
+            label: check.label(),
+            result,
+        })
+        .collect();
+    let extracted = extract
+        .iter()
+        .zip(extract_all(extract, &response))
+        .map(|(extraction, value)| ExtractedValue {
+            label: extraction.label(),
+            name: extraction.name.trim().to_owned(),
+            value: value.map(|(_, value)| value),
+        })
+        .collect();
+    (outcomes, extracted, ResponsePreview::new(&mut response))
+}
+
+impl ResponsePreview {
+    fn new(response: &mut Response) -> Self {
+        let mut body = response.take_display_body();
+        let truncated = body.len() > PREVIEW_BODY_BYTES;
+        if truncated {
+            body.truncate(body.floor_char_boundary(PREVIEW_BODY_BYTES));
+        }
+        Self {
+            status: response.status,
+            status_text: response.status_text(),
+            headers: std::mem::take(&mut response.headers),
+            body,
+            body_format: response.body_format(),
+            truncated,
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "run_tests.rs"]
+mod tests;

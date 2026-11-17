@@ -12,6 +12,7 @@ mod check;
 mod edit;
 mod extraction;
 mod references;
+mod run;
 
 pub use check::{Check, CheckResult, JsonType, MAX_RESULT_CHARS, check_all};
 pub use edit::{
@@ -20,6 +21,11 @@ pub use edit::{
 };
 pub use extraction::{ExtractSource, Extraction, extract_all};
 pub use references::{BrokenReference, ReferenceProblem, references};
+pub use run::{
+    CheckOutcome, DELETED_REQUEST, EnvironmentOverride, ExtractedValue, PREVIEW_BODY_BYTES,
+    ResponsePreview, RunContext, RunEvent, RunEvents, RunHandle, RunSummary, RunVariables,
+    StepResult, StepState, spawn_api_run,
+};
 
 pub const NEW_API_SUITE_NAME: &str = "New API test suite";
 pub const NEW_LOAD_TEST_NAME: &str = "New load test";

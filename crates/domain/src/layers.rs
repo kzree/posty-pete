@@ -10,7 +10,7 @@ use super::{
     collection::Collection,
     environment::{self, Environment},
     request::{Auth, KeyValue, Request},
-    variables::{Lookup, Variables, first_value},
+    variables::{Chain, Lookup, Variables, first_value},
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -84,6 +84,15 @@ impl Request {
             Some(layers) => self.with_variables_substituted(&layers.variables()),
             None => self,
         }
+    }
+
+    /// [`Request::resolved_with`] `layers`, with `overrides` winning over
+    /// their variables (also in inherited auth).
+    pub fn resolved_with_overrides(mut self, layers: &Layers, overrides: &impl Lookup) -> Request {
+        if self.auth.is_inherit() {
+            self.auth = effective_auth(&Auth::Inherit, Some(layers)).auth.clone();
+        }
+        self.with_variables_substituted(&Chain(overrides, layers.variables()))
     }
 
     /// The names that don't resolve in what [`Request::resolved_with`] sends,
@@ -217,6 +226,33 @@ mod tests {
             own.resolved_with(Some(&in_collection(Some(&staging), None)))
                 .auth,
             bearer("staging")
+        );
+    }
+
+    #[test]
+    fn overrides_win_over_every_layer_and_in_inherited_auth() {
+        let mut collection = Collection::new("API");
+        collection.variables = vec![row("base", "https://collection"), row("name", "c")];
+        collection.auth = bearer("{{name}}");
+        let mut staging = Environment::new("Staging");
+        staging.variables = vec![row("name", "staging"), row("page", "2")];
+        let layers = Layers::Collection {
+            collection: &collection,
+            environment: Some(&staging),
+            base: None,
+        };
+        let overrides = std::collections::BTreeMap::from([("name".to_owned(), "run".to_owned())]);
+
+        let sent = templated().resolved_with_overrides(&layers, &overrides);
+        assert_eq!(sent.url, "https://collection/items");
+        assert_eq!(sent.params, [row("page", "2")]);
+        assert_eq!(sent.headers, [row("X-Env", "run")]);
+        assert_eq!(sent.auth, bearer("run"));
+
+        let empty = std::collections::BTreeMap::new();
+        assert_eq!(
+            templated().resolved_with_overrides(&layers, &empty),
+            templated().resolved_with(Some(&layers))
         );
     }
 
