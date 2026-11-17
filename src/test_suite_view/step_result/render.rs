@@ -1,7 +1,8 @@
 use domain::test_suite::{ResponsePreview, StepProgress, StepResult, StepState};
 use gpui::{
-    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, relative,
+    AnyElement, App, Context, Div, InteractiveElement, IntoElement, ParentElement, Role,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _,
+    relative,
 };
 use gpui_component::{
     ActiveTheme, Disableable, Icon, IconName, Sizable, StyledExt, button::Button, h_flex,
@@ -106,56 +107,12 @@ impl TestSuiteView {
                 _ => "No result yet. Run the suite or this step to see one.".into_any_element(),
             });
         };
-        let rows = result_rows(&result);
         let source = shown.as_ref().and_then(ShownResult::source);
-        let outcome = v_flex()
-            .id("test-suite-step-result")
-            .role(Role::Group)
-            .aria_label("Step result")
-            .px_4()
-            .py_3()
-            .gap_3()
-            .child(headline(&result, &rows, source, cx))
-            .children(rows.error.as_ref().map(|error| {
-                v_flex()
-                    .gap_0p5()
-                    .text_sm()
-                    .child(
-                        div()
-                            .text_color(cx.theme().danger)
-                            .child(error.message.clone()),
-                    )
-                    .children(
-                        error
-                            .hint
-                            .clone()
-                            .map(|hint| div().text_xs().text_color(muted).child(hint)),
-                    )
-            }))
-            .when(!rows.checks.is_empty(), |this| {
-                this.child(section(
-                    "Checks",
-                    rows.checks_summary.clone(),
-                    rows.checks
-                        .iter()
-                        .enumerate()
-                        .map(|(index, row)| check_row(index, row, cx))
-                        .collect(),
-                    cx,
-                ))
-            })
-            .when(!rows.extractions.is_empty(), |this| {
-                this.child(section(
-                    "Extracted values",
-                    None,
-                    rows.extractions
-                        .iter()
-                        .enumerate()
-                        .map(|(index, row)| extraction_row(index, row, cx))
-                        .collect(),
-                    cx,
-                ))
-            });
+        let status = result
+            .response
+            .as_ref()
+            .map(|response| (response.status, response.status_text.clone().into()));
+        let outcome = result_outcome(&result, source, status, cx);
         let Some(response) = result.response.as_ref() else {
             return v_flex()
                 .flex_1()
@@ -237,11 +194,72 @@ impl TestSuiteView {
     }
 }
 
+/// A result's headline, error, checks and extracted values. `status` is
+/// the response's status code and its label.
+pub(in crate::test_suite_view) fn result_outcome(
+    result: &StepResult,
+    source: Option<SharedString>,
+    status: Option<(u16, SharedString)>,
+    cx: &App,
+) -> Stateful<Div> {
+    let muted = cx.theme().muted_foreground;
+    let rows = result_rows(result);
+    v_flex()
+        .id("test-suite-step-result")
+        .role(Role::Group)
+        .aria_label("Step result")
+        .px_4()
+        .py_3()
+        .gap_3()
+        .child(headline(result, &rows, source, status, cx))
+        .children(rows.error.as_ref().map(|error| {
+            v_flex()
+                .gap_0p5()
+                .text_sm()
+                .child(
+                    div()
+                        .text_color(cx.theme().danger)
+                        .child(error.message.clone()),
+                )
+                .children(
+                    error
+                        .hint
+                        .clone()
+                        .map(|hint| div().text_xs().text_color(muted).child(hint)),
+                )
+        }))
+        .when(!rows.checks.is_empty(), |this| {
+            this.child(section(
+                "Checks",
+                rows.checks_summary.clone(),
+                rows.checks
+                    .iter()
+                    .enumerate()
+                    .map(|(index, row)| check_row(index, row, cx))
+                    .collect(),
+                cx,
+            ))
+        })
+        .when(!rows.extractions.is_empty(), |this| {
+            this.child(section(
+                "Extracted values",
+                None,
+                rows.extractions
+                    .iter()
+                    .enumerate()
+                    .map(|(index, row)| extraction_row(index, row, cx))
+                    .collect(),
+                cx,
+            ))
+        })
+}
+
 /// The step's state, time, status and where the result came from.
 fn headline(
     result: &StepResult,
     rows: &ResultRows,
     source: Option<SharedString>,
+    status: Option<(u16, SharedString)>,
     cx: &App,
 ) -> impl IntoElement {
     let (icon, color) = state_look(result.state, cx);
@@ -257,12 +275,7 @@ fn headline(
                 .child(Icon::new(icon).xsmall())
                 .child(rows.headline.clone()),
         )
-        .children(
-            result
-                .response
-                .as_ref()
-                .map(|response| status_tag(response.status, response.status_text.clone())),
-        )
+        .children(status.map(|(code, label)| status_tag(code, label)))
         .children(source.map(|source| div().text_xs().text_color(muted).child(source)))
 }
 

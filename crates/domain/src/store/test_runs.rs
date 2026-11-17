@@ -1,5 +1,7 @@
 //! Test run history, in the history database's `test_runs` table.
 
+use std::time::Duration;
+
 use chrono::{DateTime, Utc};
 use rusqlite::{Row, params, params_from_iter};
 use uuid::Uuid;
@@ -30,8 +32,12 @@ const DELETE_CHUNK: usize = 500;
 
 impl HistoryStore {
     pub fn insert_test_run(&self, record: &TestRunRecord) -> anyhow::Result<TestRunListing> {
-        let (summary, tally) = match &record.summary {
-            RunRecordSummary::Api(api) => (serde_json::to_string(api)?, Some(api.tally)),
+        let (summary, tally, duration) = match &record.summary {
+            RunRecordSummary::Api(api) => (
+                serde_json::to_string(api)?,
+                Some(api.tally),
+                Some(Duration::from_millis(api.duration_ms)),
+            ),
         };
         let kind = record.summary.kind();
         self.conn.execute(
@@ -54,6 +60,7 @@ impl HistoryStore {
             finished_at: record.finished_at,
             outcome: record.outcome,
             tally,
+            duration,
         })
     }
 
@@ -62,7 +69,7 @@ impl HistoryStore {
     pub fn test_runs(&self, suite_id: Uuid) -> anyhow::Result<Vec<TestRunListing>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, suite_id, kind, started_at, finished_at, outcome,
-                    json_extract(summary, '$.tally')
+                    json_extract(summary, '$.tally'), json_extract(summary, '$.duration_ms')
              FROM test_runs WHERE suite_id = ?1
              ORDER BY started_at DESC, id DESC",
         )?;
@@ -81,7 +88,7 @@ impl HistoryStore {
     /// `None` if there's no run with this id, or it can't be decoded.
     pub fn test_run(&self, id: i64) -> anyhow::Result<Option<TestRunRecord>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, suite_id, kind, started_at, finished_at, outcome, NULL, summary
+            "SELECT id, suite_id, kind, started_at, finished_at, outcome, NULL, NULL, summary
              FROM test_runs WHERE id = ?1",
         )?;
         let mut rows = stmt.query([id])?;
@@ -94,7 +101,7 @@ impl HistoryStore {
         };
         let summary = match listing.kind {
             RunKind::Api => {
-                let summary: String = row.get(7)?;
+                let summary: String = row.get(8)?;
                 RunRecordSummary::Api(serde_json::from_str(&summary)?)
             }
             RunKind::Load => {
@@ -136,7 +143,8 @@ impl HistoryStore {
     }
 }
 
-/// The first six columns of a `test_runs` query, plus the tally's JSON.
+/// The first six columns of a `test_runs` query, plus the tally's JSON and
+/// the duration from the summary.
 struct RawListing {
     id: i64,
     suite_id: String,
@@ -145,6 +153,7 @@ struct RawListing {
     finished_at: i64,
     outcome: String,
     tally: Option<String>,
+    duration_ms: Option<i64>,
 }
 
 impl RawListing {
@@ -157,6 +166,7 @@ impl RawListing {
             finished_at: row.get(4)?,
             outcome: row.get(5)?,
             tally: row.get(6)?,
+            duration_ms: row.get(7)?,
         })
     }
 
@@ -174,6 +184,9 @@ impl RawListing {
                     .tally
                     .as_deref()
                     .and_then(|json| serde_json::from_str::<Tally>(json).ok()),
+                duration: self
+                    .duration_ms
+                    .map(|ms| Duration::from_millis(ms.max(0) as u64)),
             })
         })();
         if decoded.is_none() {
@@ -185,8 +198,6 @@ impl RawListing {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use chrono::TimeDelta;
     use rusqlite::Connection;
 
@@ -255,6 +266,7 @@ mod tests {
         assert_eq!(listed[0].kind, RunKind::Api);
         assert_eq!(listed[0].outcome, RunOutcome::Failed);
         assert_eq!(listed[0].tally.unwrap().failed, 1);
+        assert_eq!(listed[0].duration, Some(Duration::from_millis(1_900)));
         assert_eq!(store.test_run(inserted.id).unwrap(), Some(record));
         assert_eq!(store.test_run(inserted.id + 1).unwrap(), None);
     }

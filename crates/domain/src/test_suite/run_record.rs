@@ -106,6 +106,8 @@ pub struct TestRunListing {
     pub outcome: RunOutcome,
     /// Set for API runs.
     pub tally: Option<Tally>,
+    /// As the run measured it, which leaves out loading the data file.
+    pub duration: Option<Duration>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

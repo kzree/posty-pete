@@ -7,8 +7,9 @@ use gpui::{Context, Task, Window};
 use uuid::Uuid;
 
 use super::{Workspace, show_error};
-use crate::collections::LoadState;
+use crate::{collections::LoadState, test_suite_view::SuiteTab};
 
+mod past_runs;
 mod single_steps;
 
 /// A suite's current or last run.
@@ -98,6 +99,8 @@ impl Workspace {
             },
         );
         self.sync_test_run(cx);
+        self.test_suite_view
+            .update(cx, |view, cx| view.show_tab(SuiteTab::Steps, cx));
         cx.notify();
     }
 

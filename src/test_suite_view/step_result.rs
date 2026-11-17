@@ -8,7 +8,7 @@ use uuid::Uuid;
 use super::{TestSuiteView, TestSuiteViewEvent};
 use crate::{settings::AppSettings, ui::response_parts::editor_language};
 
-mod render;
+pub(super) mod render;
 
 /// A step run on its own, outside the suite's runs.
 #[derive(Clone, Debug)]

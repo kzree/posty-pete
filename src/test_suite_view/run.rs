@@ -4,8 +4,9 @@ use domain::test_suite::{
     RunPhase, RunProgress, StepProgress, StepState, SuiteKind, Tally, duration_text,
 };
 use gpui::{
-    AnyElement, App, Context, Hsla, InteractiveElement, IntoElement, ParentElement, Role,
-    SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, Div, Hsla, InteractiveElement, IntoElement, ParentElement, Role,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _,
+    px,
 };
 use gpui_component::{
     ActiveTheme, Disableable, Icon, IconName, Sizable,
@@ -154,74 +155,99 @@ impl TestSuiteView {
         let started = !matches!(run.phase(), RunPhase::DataFileFailed(_));
         let duration = run.summary().map(|s| duration_text(s.duration));
         Some(
-            h_flex()
-                .id("test-suite-run-summary")
-                .role(Role::Status)
-                .aria_label("Run summary")
-                .mx_4()
-                .mb_2()
-                .px_3()
-                .py_1p5()
-                .gap_3()
-                .flex_wrap()
-                .text_sm()
-                .rounded(theme.radius)
-                .bg(theme.muted)
-                .child(h_flex().gap_1p5().child(icon).child(status))
-                .when_some(started.then(|| run.tally()), |this, tally| {
-                    this.child(tally_text(tally, cx))
-                })
-                .children(duration.map(|d| div().text_color(muted).child(d)))
+            summary_bar(icon, status, started.then(|| run.tally()), duration, cx)
                 .into_any_element(),
         )
     }
 
     /// "‹ Iteration 2 of 6 ›", for runs with more than one iteration.
     pub(super) fn render_iteration_switcher(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let iterations = self.run.as_ref()?.iterations();
-        if iterations < 2 {
-            return None;
-        }
-        let shown = self.shown_iteration();
-        let latest = self.run.as_ref()?.current_iteration();
-        Some(
-            h_flex()
-                .gap_1()
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .child(
-                    Button::new("test-suite-previous-iteration")
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::ChevronLeft)
-                        .tooltip("Previous iteration")
-                        .disabled(shown == 0)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.show_iteration(shown.saturating_sub(1), cx)
-                        })),
-                )
-                .child(iteration_text(shown, iterations))
-                .child(
-                    Button::new("test-suite-next-iteration")
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::ChevronRight)
-                        .tooltip("Next iteration")
-                        .disabled(shown >= latest)
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.show_iteration(shown + 1, cx)),
-                        ),
-                )
-                .into_any_element(),
+        let run = self.run.as_ref()?;
+        iteration_switcher(
+            self.shown_iteration(),
+            run.current_iteration(),
+            run.iterations(),
+            Self::show_iteration,
+            cx,
         )
     }
+}
+
+/// The run's state, counts and time, above its steps.
+pub(super) fn summary_bar(
+    icon: AnyElement,
+    status: SharedString,
+    tally: Option<Tally>,
+    duration: Option<String>,
+    cx: &App,
+) -> Stateful<Div> {
+    let theme = cx.theme();
+    let muted = theme.muted_foreground;
+    h_flex()
+        .id("test-suite-run-summary")
+        .role(Role::Status)
+        .aria_label("Run summary")
+        .mx_4()
+        .mb_2()
+        .px_3()
+        .py_1p5()
+        .gap_3()
+        .flex_wrap()
+        .text_sm()
+        .rounded(theme.radius)
+        .bg(theme.muted)
+        .child(h_flex().gap_1p5().child(icon).child(status))
+        .when_some(tally, |this, tally| this.child(tally_text(tally, cx)))
+        .children(duration.map(|d| div().text_color(muted).child(d)))
+}
+
+/// "‹ Iteration 2 of 6 ›": `shown` and `last` (the last one that can be
+/// shown) are 0-based. `None` for a single iteration.
+pub(super) fn iteration_switcher(
+    shown: usize,
+    last: usize,
+    iterations: usize,
+    show: fn(&mut TestSuiteView, usize, &mut Context<TestSuiteView>),
+    cx: &mut Context<TestSuiteView>,
+) -> Option<AnyElement> {
+    if iterations < 2 {
+        return None;
+    }
+    Some(
+        h_flex()
+            .gap_1()
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .child(
+                Button::new("test-suite-previous-iteration")
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::ChevronLeft)
+                    .tooltip("Previous iteration")
+                    .disabled(shown == 0)
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| show(this, shown.saturating_sub(1), cx)),
+                    ),
+            )
+            .child(iteration_text(shown, iterations))
+            .child(
+                Button::new("test-suite-next-iteration")
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::ChevronRight)
+                    .tooltip("Next iteration")
+                    .disabled(shown >= last)
+                    .on_click(cx.listener(move |this, _, _, cx| show(this, shown + 1, cx))),
+            )
+            .into_any_element(),
+    )
 }
 
 fn iteration_text(shown: usize, iterations: usize) -> SharedString {
     format!("Iteration {} of {iterations}", shown + 1).into()
 }
 
-fn tally_text(tally: Tally, cx: &App) -> impl IntoElement {
+pub(super) fn tally_text(tally: Tally, cx: &App) -> Div {
     let theme = cx.theme();
     let failed_color = if tally.failed > 0 {
         theme.danger

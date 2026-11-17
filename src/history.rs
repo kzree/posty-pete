@@ -5,7 +5,7 @@ use chrono::{DateTime, Local, NaiveDate, Utc};
 use domain::{
     history::{self, HistoryRecord, HistoryRequest, HistorySummary, OpenMode},
     store::{self, history::HistoryStore},
-    test_suite::{RunProgress, TestRunRecord},
+    test_suite::{RunProgress, TestRunListing, TestRunRecord},
 };
 use futures::{
     StreamExt,
@@ -36,6 +36,10 @@ pub enum HistoryEvent {
     /// Entries sent before `cutoff` were removed, or the local day changed.
     Pruned {
         cutoff: DateTime<Utc>,
+    },
+    /// A finished run of this suite was saved.
+    TestRunRecorded {
+        suite_id: Uuid,
     },
     TestRunsCleared,
     /// `title` says what didn't happen, e.g. "Couldn't clear history".
@@ -217,13 +221,46 @@ impl History {
         let finished_at = Utc::now();
         let job: Job = Box::new(move |store| {
             let record = TestRunRecord::api(suite_id, started_at, finished_at, &progress)?;
-            let error = store.insert_test_run(&record).err()?;
-            Some(HistoryEvent::Failed {
-                title: "Couldn't save the test run",
-                error,
+            Some(match store.insert_test_run(&record) {
+                Ok(listing) => HistoryEvent::TestRunRecorded {
+                    suite_id: listing.suite_id,
+                },
+                Err(error) => HistoryEvent::Failed {
+                    title: "Couldn't save the test run",
+                    error,
+                },
             })
         });
         self.queue_save(job);
+    }
+
+    /// The suite's saved runs, newest first. Waits for the database to open.
+    pub fn test_runs(
+        &mut self,
+        suite_id: Uuid,
+        cx: &App,
+    ) -> Task<anyhow::Result<Vec<TestRunListing>>> {
+        self.query(move |store| store.test_runs(suite_id), cx)
+    }
+
+    /// A saved run; `None` if it's no longer in history.
+    pub fn test_run(&mut self, id: i64, cx: &App) -> Task<anyhow::Result<Option<TestRunRecord>>> {
+        self.query(move |store| store.test_run(id), cx)
+    }
+
+    /// Runs `work` on the worker once the database is open and hands back
+    /// its result.
+    fn query<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce(&HistoryStore) -> anyhow::Result<T> + Send + 'static,
+        cx: &App,
+    ) -> Task<anyhow::Result<T>> {
+        let (sender, receiver) = oneshot::channel();
+        self.queue_save(Box::new(move |store| {
+            sender.send(work(store)).ok();
+            None
+        }));
+        cx.background_spawn(async move { receiver.await.unwrap_or_else(|_| Err(unavailable())) })
     }
 
     /// Deletes the runs of deleted suites. Rows left behind when the

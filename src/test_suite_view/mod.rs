@@ -20,6 +20,8 @@ use uuid::Uuid;
 
 use crate::ui::auto_saved::SAVE_DELAY;
 use options::{DataFilePreview, OptionInputs};
+use runs::Runs;
+pub use runs::SuiteTab;
 use step_details::StepDetails;
 use step_result::ResultPane;
 pub use step_result::StepRun;
@@ -31,6 +33,7 @@ mod header;
 mod options;
 mod request_picker;
 mod run;
+mod runs;
 mod step_details;
 mod step_result;
 mod steps;
@@ -50,6 +53,10 @@ pub enum TestSuiteViewEvent {
     Stop,
     /// Run this step of the suite shown on its own.
     RunStep(Uuid),
+    /// Load the saved runs of the suite shown, for [`TestSuiteView::set_runs`].
+    LoadRuns,
+    /// Load this saved run, for [`TestSuiteView::set_past_run`].
+    OpenRun(i64),
 }
 
 #[derive(Clone, Debug)]
@@ -107,6 +114,8 @@ pub struct TestSuiteView {
     /// The shown suite's steps run on their own, by step id.
     step_runs: HashMap<Uuid, StepRun>,
     result: ResultPane,
+    /// The tab shown, and the suite's saved runs.
+    runs: Runs,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -143,6 +152,7 @@ impl TestSuiteView {
             shown_iteration: None,
             step_runs: HashMap::new(),
             result,
+            runs: Runs::default(),
             _subscriptions: vec![name_sub],
         }
     }
@@ -187,7 +197,9 @@ impl TestSuiteView {
             self.run = None;
             self.shown_iteration = None;
             self.step_runs.clear();
+            self.runs.reset();
         }
+        self.request_runs(cx);
         self.sync_details(window, cx);
         self.sync_option_inputs(shown_options, window, cx);
         self.sync_data_preview(cx);
@@ -366,9 +378,16 @@ impl TestSuiteView {
 
     fn render_suite(&self, suite: &TestSuite, cx: &mut Context<Self>) -> impl IntoElement {
         let body = match &suite.kind {
+            SuiteKind::Api(_) if self.runs.tab == SuiteTab::Runs => v_flex()
+                .flex_1()
+                .min_h_0()
+                .child(self.render_suite_tabs(cx))
+                .child(self.render_runs(cx))
+                .into_any_element(),
             SuiteKind::Api(api) => v_flex()
                 .flex_1()
                 .min_h_0()
+                .child(self.render_suite_tabs(cx))
                 .children(self.render_run_summary(cx))
                 .child(self.render_options(&api.options, cx))
                 .child(

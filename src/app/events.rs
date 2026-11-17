@@ -42,8 +42,17 @@ impl Workspace {
             }
             HistoryEvent::Deleted(id) => self.remove_history_entry(*id, window, cx),
             HistoryEvent::Cleared => self.clear_history_entries(window, cx),
-            HistoryEvent::Pruned { cutoff } => self.prune_history_entries(*cutoff, window, cx),
+            HistoryEvent::Pruned { cutoff } => {
+                self.prune_history_entries(*cutoff, window, cx);
+                self.load_test_runs(cx);
+            }
+            HistoryEvent::TestRunRecorded { suite_id } => {
+                if self.test_suite_view.read(cx).runs_shown_for() == Some(*suite_id) {
+                    self.load_test_runs(cx);
+                }
+            }
             HistoryEvent::TestRunsCleared => {
+                self.load_test_runs(cx);
                 window.push_notification(Notification::success("Test runs cleared"), cx)
             }
             HistoryEvent::Failed { title, error } => show_error(title, error, window, cx),
