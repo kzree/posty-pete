@@ -164,6 +164,7 @@ impl Workspace {
         self.refresh_collection_view(window, cx);
         self.refresh_shared_environments_view(window, cx);
         self.refresh_library_environments(window, cx);
+        self.refresh_tests_panel(window, cx);
         self.refresh_dirty(window, cx);
         self.sync_window_title(window, cx);
         self.schedule_navigation_save(cx);

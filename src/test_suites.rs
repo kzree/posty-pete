@@ -125,13 +125,7 @@ impl TestSuites {
         cx.emit(TestSuitesEvent::Changed);
         cx.notify();
     }
-}
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the Tests tab (task 138) uses these")
-)]
-impl TestSuites {
     pub fn all(&self) -> &[Arc<TestSuite>] {
         &self.suites
     }

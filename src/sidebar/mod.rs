@@ -3,7 +3,7 @@ use gpui::{
     Styled, Window, div,
 };
 use gpui_component::{
-    ActiveTheme, Colorize, Icon, h_flex,
+    ActiveTheme, Colorize, Icon, IconName, Sizable, h_flex,
     tab::{Tab, TabBar},
     tooltip::Tooltip,
     v_flex,
@@ -13,9 +13,11 @@ use gpui_kit_assets::IconName as LucideIcon;
 
 pub mod history_panel;
 pub mod library_panel;
+pub mod tests_panel;
 
 use history_panel::HistoryPanel;
 use library_panel::LibraryPanel;
+use tests_panel::TestsPanel;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SidebarTab {
@@ -53,14 +55,20 @@ pub struct Sidebar {
     active_tab: SidebarTab,
     library_panel: Entity<LibraryPanel>,
     history_panel: Entity<HistoryPanel>,
+    tests_panel: Entity<TestsPanel>,
 }
 
 impl Sidebar {
-    pub fn new(library_panel: Entity<LibraryPanel>, history_panel: Entity<HistoryPanel>) -> Self {
+    pub fn new(
+        library_panel: Entity<LibraryPanel>,
+        history_panel: Entity<HistoryPanel>,
+        tests_panel: Entity<TestsPanel>,
+    ) -> Self {
         Self {
             active_tab: SidebarTab::default(),
             library_panel,
             history_panel,
+            tests_panel,
         }
     }
 
@@ -90,7 +98,7 @@ impl Render for Sidebar {
         let content = match self.active_tab {
             SidebarTab::History => content.child(self.history_panel.clone()),
             SidebarTab::Library => content.child(self.library_panel.clone()),
-            SidebarTab::Tests => content.child(placeholder("Tests coming soon.", cx)),
+            SidebarTab::Tests => content.child(self.tests_panel.clone()),
         };
 
         v_flex()
@@ -120,4 +128,13 @@ fn panel_header(label: impl IntoElement, action: impl IntoElement, cx: &App) -> 
         .text_color(cx.theme().muted_foreground)
         .child(label)
         .child(action)
+}
+
+fn chevron(expanded: bool) -> Icon {
+    let name = if expanded {
+        IconName::ChevronDown
+    } else {
+        IconName::ChevronRight
+    };
+    Icon::new(name).xsmall()
 }

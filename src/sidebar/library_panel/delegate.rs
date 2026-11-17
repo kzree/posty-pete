@@ -8,7 +8,7 @@ use gpui::{
     WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    ActiveTheme, Icon, IconName, IndexPath, Sizable, StyledExt, h_flex,
+    ActiveTheme, IndexPath, StyledExt, h_flex,
     list::{ListDelegate, ListItem, ListState},
 };
 use uuid::Uuid;
@@ -20,7 +20,7 @@ use super::{
     navigation::{Direction, step},
     tree::{Node, NodeKind, Row, Section, Sections, container_ids, flatten},
 };
-use crate::ui::method_label::method_label;
+use crate::{sidebar::chevron, ui::method_label::method_label};
 
 #[derive(Default)]
 pub(super) struct LibraryDelegate {
@@ -265,15 +265,6 @@ fn row_item(id: impl Into<ElementId>) -> ListItem {
 /// Chevron slot width plus the gap after it, so a child's chevron sits under
 /// its parent's label.
 const INDENT: f32 = 16.;
-
-fn chevron(expanded: bool) -> Icon {
-    let name = if expanded {
-        IconName::ChevronDown
-    } else {
-        IconName::ChevronRight
-    };
-    Icon::new(name).xsmall()
-}
 
 fn expansion_state(expanded: bool) -> &'static str {
     if expanded { "expanded" } else { "collapsed" }

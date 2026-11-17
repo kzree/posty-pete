@@ -56,7 +56,10 @@ use crate::{
     settings_page::SettingsPage,
     shared_environments::SharedEnvironments,
     shared_environments_view::SharedEnvironmentsView,
-    sidebar::{Sidebar, SidebarTab, history_panel::HistoryPanel, library_panel::LibraryPanel},
+    sidebar::{
+        Sidebar, SidebarTab, history_panel::HistoryPanel, library_panel::LibraryPanel,
+        tests_panel::TestsPanel,
+    },
     status_bar::StatusBar,
     test_suites::TestSuites,
     ui::loading_bar::LoadingBar,
@@ -103,6 +106,7 @@ pub struct Workspace {
     sidebar: Entity<Sidebar>,
     history_panel: Entity<HistoryPanel>,
     library_panel: Entity<LibraryPanel>,
+    tests_panel: Entity<TestsPanel>,
     collection_view: Entity<CollectionView>,
     shared_environments_view: Entity<SharedEnvironmentsView>,
     settings_page: Entity<SettingsPage>,
@@ -161,6 +165,7 @@ impl Workspace {
             workspace.subscribe_collections(window, cx),
             workspace.subscribe_shared_environments(window, cx),
             workspace.subscribe_test_suites(window, cx),
+            workspace.subscribe_tests_panel(window, cx),
             Self::subscribe_settings(window, cx),
             workspace.subscribe_library(window, cx),
             workspace.subscribe_collection_view(window, cx),
@@ -198,7 +203,14 @@ impl Workspace {
         let status_bar = cx.new(|_| StatusBar::new(left_panel == LeftPanelState::Open));
         let history_panel = cx.new(|cx| HistoryPanel::new(window, cx));
         let library_panel = cx.new(|cx| LibraryPanel::new(window, cx));
-        let sidebar = cx.new(|_| Sidebar::new(library_panel.clone(), history_panel.clone()));
+        let tests_panel = cx.new(|cx| TestsPanel::new(window, cx));
+        let sidebar = cx.new(|_| {
+            Sidebar::new(
+                library_panel.clone(),
+                history_panel.clone(),
+                tests_panel.clone(),
+            )
+        });
         let collection_view = cx.new(|cx| CollectionView::new(window, cx));
         let shared_environments_view = cx.new(|cx| SharedEnvironmentsView::new(window, cx));
         let settings_page = cx.new(|cx| SettingsPage::new(window, cx));
@@ -215,6 +227,7 @@ impl Workspace {
             sidebar,
             history_panel,
             library_panel,
+            tests_panel,
             collection_view,
             shared_environments_view,
             settings_page,
@@ -294,6 +307,18 @@ impl Workspace {
         vec![
             cx.subscribe_in(&self.test_suites, window, |this, _, event, window, cx| {
                 this.on_test_suites_event(event, window, cx)
+            }),
+        ]
+    }
+
+    fn subscribe_tests_panel(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Subscription> {
+        vec![
+            cx.subscribe_in(&self.tests_panel, window, |this, _, event, window, cx| {
+                this.on_tests_panel_event(event, window, cx)
             }),
         ]
     }
