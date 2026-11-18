@@ -41,7 +41,10 @@ mod tests {
     use super::*;
     use crate::{
         store::test_support::{TempDir, file_names},
-        test_suite::{LoadEndpoint, LoadTest, RequestRef, Step, SuiteKind, SuiteType},
+        test_suite::{
+            LoadEndpoint, SuiteType,
+            test_support::{api_suite, empty_suite, load_test, request_ref, step},
+        },
     };
 
     fn setup() -> (TempDir, TestSuiteStore) {
@@ -50,37 +53,14 @@ mod tests {
         (dir, store)
     }
 
-    fn request_ref() -> RequestRef {
-        RequestRef {
-            collection_id: Uuid::new_v4(),
-            request_id: Uuid::new_v4(),
-        }
-    }
-
-    fn api_suite(name: &str) -> TestSuite {
-        let mut suite = TestSuite::new(name, Some(Uuid::new_v4()), SuiteKind::new(SuiteType::Api));
-        if let SuiteKind::Api(api) = &mut suite.kind {
-            api.steps.push(Step::new(request_ref()));
-            api.options.repeat = 3;
-        }
-        suite
-    }
-
-    fn load_test(name: &str) -> TestSuite {
-        let mut endpoint = LoadEndpoint::new(request_ref());
-        endpoint.weight = 4;
-        let load = LoadTest {
-            endpoints: vec![endpoint],
-            ..LoadTest::default()
-        };
-        TestSuite::new(name, None, SuiteKind::Load(load))
-    }
-
     #[test]
     fn save_then_load_round_trips() {
         let (dir, store) = setup();
-        let api = api_suite("Smoke");
-        let load = load_test("Checkout load");
+        let mut api = api_suite(Some(Uuid::new_v4()), vec![step()]);
+        api.api_mut().unwrap().options.repeat = 3;
+        let mut endpoint = LoadEndpoint::new(request_ref());
+        endpoint.weight = 4;
+        let load = load_test(None, vec![endpoint]);
         store.save(&api).unwrap();
         store.save(&load).unwrap();
 
@@ -94,7 +74,9 @@ mod tests {
     fn load_all_sorts_by_name_case_insensitively() {
         let (_dir, store) = setup();
         for name in ["smoke", "Auth", "load"] {
-            store.save(&api_suite(name)).unwrap();
+            store
+                .save(&empty_suite(name, None, SuiteType::Api))
+                .unwrap();
         }
         let loaded = store.load_all().unwrap();
         let names: Vec<_> = loaded.iter().map(|suite| suite.name.as_str()).collect();
@@ -104,7 +86,7 @@ mod tests {
     #[test]
     fn a_corrupt_file_is_skipped_and_kept() {
         let (dir, store) = setup();
-        let valid = api_suite("Smoke");
+        let valid = api_suite(None, vec![step()]);
         store.save(&valid).unwrap();
         let corrupt = dir.path().join(format!("{}.json", Uuid::new_v4()));
         fs::write(&corrupt, "{ not json").unwrap();
@@ -124,7 +106,7 @@ mod tests {
     #[test]
     fn delete_removes_file_and_ignores_unknown_id() {
         let (dir, store) = setup();
-        let suite = api_suite("Smoke");
+        let suite = api_suite(None, vec![step()]);
         store.save(&suite).unwrap();
 
         store.delete(suite.id).unwrap();

@@ -1,6 +1,7 @@
-use std::time::Duration;
-
-use domain::test_suite::{LoadTest, RunEvent, RunSummary, StepProgress, StepResult, StepState};
+use domain::test_suite::{
+    LoadTest, RunEvent, RunSummary, StepProgress, StepState,
+    test_support::{STEP_ELAPSED, step_finished},
+};
 
 use super::*;
 use crate::test_suite_view::run::RunButton;
@@ -30,25 +31,10 @@ fn record(view: &Entity<TestSuiteView>, cx: &mut VisualTestContext) -> Rc<RefCel
     seen
 }
 
-fn finished(iteration: usize, index: usize, step: &Step, state: StepState) -> RunEvent {
-    RunEvent::StepFinished(StepResult {
-        iteration,
-        index,
-        step_id: step.id,
-        name: "Step".into(),
-        state,
-        elapsed: Duration::from_millis(5),
-        checks: Vec::new(),
-        extracted: Vec::new(),
-        error: None,
-        response: None,
-    })
-}
-
 fn done(state: StepState) -> Option<StepProgress> {
     Some(StepProgress::Done {
         state,
-        elapsed: Duration::from_millis(5),
+        elapsed: STEP_ELAPSED,
     })
 }
 
@@ -135,9 +121,13 @@ fn steps_show_the_progress_of_the_shown_iteration(cx: &mut TestAppContext) {
         RunButton::Stop
     );
 
-    feed(finished(0, 0, &first, StepState::Passed), &mut progress, cx);
     feed(
-        finished(0, 1, &second, StepState::Failed),
+        step_finished(0, 0, &first, StepState::Passed),
+        &mut progress,
+        cx,
+    );
+    feed(
+        step_finished(0, 1, &second, StepState::Failed),
         &mut progress,
         cx,
     );
@@ -149,7 +139,11 @@ fn steps_show_the_progress_of_the_shown_iteration(cx: &mut TestAppContext) {
         &mut progress,
         cx,
     );
-    feed(finished(1, 0, &first, StepState::Error), &mut progress, cx);
+    feed(
+        step_finished(1, 0, &first, StepState::Error),
+        &mut progress,
+        cx,
+    );
     // The latest iteration is followed.
     assert_eq!(
         states(cx),

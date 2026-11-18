@@ -206,7 +206,10 @@ mod tests {
         history::{HistoryRecord, HistoryRequest, retention_cutoff},
         request::Request,
         store::test_support::TempDir,
-        test_suite::{ApiRunRecord, StoredStepResult, StoredStepState},
+        test_suite::{
+            StoredStepState,
+            test_support::{api_run_record, stored_result},
+        },
     };
 
     fn at(rfc3339: &str) -> DateTime<Utc> {
@@ -215,34 +218,8 @@ mod tests {
 
     fn run(suite_id: Uuid, started_at: DateTime<Utc>) -> TestRunRecord {
         let step_id = Uuid::new_v4();
-        TestRunRecord {
-            suite_id,
-            started_at,
-            finished_at: started_at + TimeDelta::seconds(2),
-            outcome: RunOutcome::Failed,
-            summary: RunRecordSummary::Api(ApiRunRecord {
-                tally: Tally {
-                    passed: 1,
-                    failed: 1,
-                    skipped: 0,
-                },
-                duration_ms: 1_900,
-                step_ids: vec![step_id],
-                iterations: 2,
-                results: vec![vec![StoredStepResult {
-                    index: 0,
-                    step_id,
-                    name: "Login".into(),
-                    state: StoredStepState::Passed,
-                    elapsed_ms: 40,
-                    checks: Vec::new(),
-                    extracted: Vec::new(),
-                    error: None,
-                    status: Some(200),
-                }]],
-                data_file_error: None,
-            }),
-        }
+        let login = stored_result(step_id, "Login", StoredStepState::Passed);
+        api_run_record(suite_id, started_at, vec![step_id], vec![vec![login]])
     }
 
     fn started(store: &HistoryStore, suite_id: Uuid) -> Vec<DateTime<Utc>> {
@@ -266,7 +243,7 @@ mod tests {
         assert_eq!(listed[0].kind, RunKind::Api);
         assert_eq!(listed[0].outcome, RunOutcome::Failed);
         assert_eq!(listed[0].tally.unwrap().failed, 1);
-        assert_eq!(listed[0].duration, Some(Duration::from_millis(1_900)));
+        assert_eq!(listed[0].duration, Some(Duration::from_millis(800)));
         assert_eq!(store.test_run(inserted.id).unwrap(), Some(record));
         assert_eq!(store.test_run(inserted.id + 1).unwrap(), None);
     }

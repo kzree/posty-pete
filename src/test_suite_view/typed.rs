@@ -128,30 +128,22 @@ fn set_option(suite: &mut Arc<TestSuite>, f: impl FnOnce(&mut ApiOptions)) {
 }
 #[cfg(test)]
 mod tests {
-    use domain::test_suite::{ApiSuite, ExtractSource, RequestRef, Step, SuiteKind};
+    use domain::test_suite::{
+        ExtractSource,
+        test_support::{api_suite, step},
+    };
 
     use super::*;
 
     fn suite() -> (TestSuite, Uuid) {
-        let mut step = Step::new(RequestRef {
-            collection_id: Uuid::new_v4(),
-            request_id: Uuid::new_v4(),
-        });
+        let mut step = step();
         step.checks = vec![
             Check::StatusEquals { status: 200 },
             Check::HeaderExists { name: "A".into() },
         ];
         step.extract = vec![Extraction::new("token", ExtractSource::Status)];
         let id = step.id;
-        let suite = TestSuite::new(
-            "Smoke",
-            None,
-            SuiteKind::Api(ApiSuite {
-                steps: vec![step],
-                ..ApiSuite::default()
-            }),
-        );
-        (suite, id)
+        (api_suite(None, vec![step]), id)
     }
 
     #[test]

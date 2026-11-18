@@ -403,21 +403,17 @@ fn modify_endpoints(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_suite::{ApiSuite, LoadTest, Thresholds};
-
-    fn request_ref() -> RequestRef {
-        RequestRef {
-            collection_id: Uuid::new_v4(),
-            request_id: Uuid::new_v4(),
-        }
-    }
+    use crate::test_suite::{
+        ApiSuite, LoadTest, Thresholds,
+        test_support::{empty_suite, request_ref},
+    };
 
     fn names(suites: &[Arc<TestSuite>]) -> Vec<&str> {
         suites.iter().map(|suite| suite.name.as_str()).collect()
     }
 
     fn new_suite(suite_type: SuiteType) -> Arc<TestSuite> {
-        Arc::new(TestSuite::new("Suite", None, SuiteKind::new(suite_type)))
+        Arc::new(empty_suite("Suite", None, suite_type))
     }
 
     fn step_ids(suite: &TestSuite) -> Vec<Uuid> {

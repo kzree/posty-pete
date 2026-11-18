@@ -185,33 +185,10 @@ pub fn duration_text(duration: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_suite::{RequestRef, Step};
-
-    fn suite(steps: usize) -> ApiSuite {
-        let request = RequestRef {
-            collection_id: Uuid::new_v4(),
-            request_id: Uuid::new_v4(),
-        };
-        ApiSuite {
-            steps: (0..steps).map(|_| Step::new(request)).collect(),
-            ..ApiSuite::default()
-        }
-    }
-
-    fn finished(iteration: usize, index: usize, step: &Step, state: StepState) -> RunEvent {
-        RunEvent::StepFinished(StepResult {
-            iteration,
-            index,
-            step_id: step.id,
-            name: "Step".into(),
-            state,
-            elapsed: Duration::from_millis(12),
-            checks: Vec::new(),
-            extracted: Vec::new(),
-            error: None,
-            response: None,
-        })
-    }
+    use crate::test_suite::{
+        Step,
+        test_support::{STEP_ELAPSED, api_steps, step_finished, steps},
+    };
 
     fn started(iteration: usize, index: usize, step: &Step) -> RunEvent {
         RunEvent::StepStarted {
@@ -223,7 +200,7 @@ mod tests {
 
     #[test]
     fn steps_go_from_queued_to_running_to_done() {
-        let suite = suite(2);
+        let suite = api_steps(steps(2));
         let (a, b) = (&suite.steps[0], &suite.steps[1]);
         let mut progress = RunProgress::new(&suite);
         assert_eq!(progress.step(0, a.id), Some(StepProgress::Queued));
@@ -240,11 +217,11 @@ mod tests {
         assert_eq!(progress.step(0, a.id), Some(StepProgress::Running));
         assert_eq!(progress.step(0, b.id), Some(StepProgress::Queued));
 
-        progress.apply(finished(0, 0, a, StepState::Failed));
-        progress.apply(finished(0, 1, b, StepState::Skipped));
+        progress.apply(step_finished(0, 0, a, StepState::Failed));
+        progress.apply(step_finished(0, 1, b, StepState::Skipped));
         let done = |state| StepProgress::Done {
             state,
-            elapsed: Duration::from_millis(12),
+            elapsed: STEP_ELAPSED,
         };
         assert_eq!(progress.step(0, a.id), Some(done(StepState::Failed)));
         assert_eq!(progress.step(0, b.id), Some(done(StepState::Skipped)));
@@ -270,19 +247,19 @@ mod tests {
 
     #[test]
     fn results_are_kept_per_iteration() {
-        let suite = suite(1);
+        let suite = api_steps(steps(1));
         let step = &suite.steps[0];
         let mut progress = RunProgress::new(&suite);
         progress.apply(RunEvent::Started {
             steps: 1,
             iterations: 3,
         });
-        progress.apply(finished(0, 0, step, StepState::Passed));
+        progress.apply(step_finished(0, 0, step, StepState::Passed));
         progress.apply(RunEvent::IterationStarted {
             iteration: 1,
             row: Some(1),
         });
-        progress.apply(finished(1, 0, step, StepState::Error));
+        progress.apply(step_finished(1, 0, step, StepState::Error));
 
         assert_eq!(progress.iterations(), 3);
         assert_eq!(progress.current_iteration(), 1);
@@ -297,14 +274,14 @@ mod tests {
 
     #[test]
     fn a_cancelled_run_leaves_unfinished_steps_not_run() {
-        let suite = suite(2);
+        let suite = api_steps(steps(2));
         let (a, b) = (&suite.steps[0], &suite.steps[1]);
         let mut progress = RunProgress::new(&suite);
         progress.apply(RunEvent::Started {
             steps: 2,
             iterations: 1,
         });
-        progress.apply(finished(0, 0, a, StepState::Passed));
+        progress.apply(step_finished(0, 0, a, StepState::Passed));
         progress.apply(started(0, 1, b));
         progress.apply(RunEvent::Cancelled(RunSummary {
             passed: 1,
@@ -318,7 +295,7 @@ mod tests {
 
     #[test]
     fn cancel_and_data_file_failure_can_come_first() {
-        let suite = suite(1);
+        let suite = api_steps(steps(1));
         let step = &suite.steps[0];
         let mut cancelled = RunProgress::new(&suite);
         cancelled.apply(RunEvent::Cancelled(RunSummary::default()));

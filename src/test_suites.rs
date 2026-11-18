@@ -302,7 +302,10 @@ fn open_and_load(dir: PathBuf) -> anyhow::Result<(TestSuiteStore, anyhow::Result
 mod tests {
     use std::{fs, path::Path};
 
-    use domain::store::test_support::{TempDir, file_names};
+    use domain::{
+        store::test_support::{TempDir, file_names},
+        test_suite::test_support::empty_suite,
+    };
     use gpui::{Entity, TestAppContext};
 
     use super::*;
@@ -317,11 +320,7 @@ mod tests {
     }
 
     fn suite(name: &str, collection_id: Option<Uuid>) -> TestSuite {
-        TestSuite::new(
-            name,
-            collection_id,
-            test_suite::SuiteKind::new(SuiteType::Api),
-        )
+        empty_suite(name, collection_id, SuiteType::Api)
     }
 
     fn names(suites: &Entity<TestSuites>, cx: &mut TestAppContext) -> Vec<String> {

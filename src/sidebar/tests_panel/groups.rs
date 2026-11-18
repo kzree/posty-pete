@@ -127,16 +127,12 @@ pub(super) fn rows(groups: &[Group], collapsed: &HashSet<GroupId>) -> Vec<Row> {
 
 #[cfg(test)]
 mod tests {
-    use domain::test_suite::SuiteKind;
+    use domain::test_suite::test_support::empty_suite;
 
     use super::*;
 
     fn suite(name: &str, collection_id: Option<Uuid>, suite_type: SuiteType) -> Arc<TestSuite> {
-        Arc::new(TestSuite::new(
-            name,
-            collection_id,
-            SuiteKind::new(suite_type),
-        ))
+        Arc::new(empty_suite(name, collection_id, suite_type))
     }
 
     /// Each group as "<name>: <suite>, <suite>".

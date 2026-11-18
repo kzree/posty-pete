@@ -3,7 +3,9 @@ use std::{cell::RefCell, rc::Rc};
 use domain::{
     collection::{Folder, Item, SavedRequest},
     request::{HttpMethod, Request},
-    test_suite::{ApiSuite, Check, ExtractSource, Extraction, ReferenceProblem, Step},
+    test_suite::{
+        Check, ExtractSource, Extraction, ReferenceProblem, Step, test_support::api_suite,
+    },
 };
 use gpui::{TestAppContext, VisualTestContext};
 
@@ -62,17 +64,6 @@ fn fixture() -> Fixture {
         staging: staging_id,
         production: production_id,
     }
-}
-
-fn api_suite(collection_id: Option<Uuid>, steps: Vec<Step>) -> TestSuite {
-    TestSuite::new(
-        "Smoke",
-        collection_id,
-        SuiteKind::Api(ApiSuite {
-            steps,
-            ..ApiSuite::default()
-        }),
-    )
 }
 
 fn shown(f: &Fixture, suite: &TestSuite, active: Option<Uuid>) -> Shown {

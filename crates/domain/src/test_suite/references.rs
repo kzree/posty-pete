@@ -54,7 +54,10 @@ mod tests {
     use super::*;
     use crate::{
         collection::{Item, SavedRequest},
-        test_suite::{ApiSuite, LoadEndpoint, LoadTest, Step, SuiteKind},
+        test_suite::{
+            LoadEndpoint,
+            test_support::{api_suite, load_test, steps_for},
+        },
     };
 
     struct Fixture {
@@ -94,18 +97,6 @@ mod tests {
         }
     }
 
-    fn api_suite(collection_id: Option<Uuid>, requests: &[RequestRef]) -> TestSuite {
-        let steps = requests.iter().copied().map(Step::new).collect();
-        TestSuite::new(
-            "API",
-            collection_id,
-            SuiteKind::Api(ApiSuite {
-                steps,
-                ..ApiSuite::default()
-            }),
-        )
-    }
-
     fn problems(
         suite: &TestSuite,
         collections: &[Arc<Collection>],
@@ -121,7 +112,7 @@ mod tests {
         let f = fixture();
         let suite = api_suite(
             Some(f.own.collection_id),
-            &[f.own, f.other, f.deleted_request, f.deleted_collection],
+            steps_for(&[f.own, f.other, f.deleted_request, f.deleted_collection]),
         );
         assert_eq!(
             problems(&suite, &f.collections),
@@ -136,7 +127,7 @@ mod tests {
     #[test]
     fn standalone_suite_reports_only_missing() {
         let f = fixture();
-        let suite = api_suite(None, &[f.own, f.other, f.deleted_request]);
+        let suite = api_suite(None, steps_for(&[f.own, f.other, f.deleted_request]));
         assert_eq!(
             problems(&suite, &f.collections),
             vec![(f.deleted_request.request_id, ReferenceProblem::Missing)]
@@ -146,7 +137,7 @@ mod tests {
     #[test]
     fn reports_the_step_or_endpoint_id() {
         let f = fixture();
-        let suite = api_suite(None, &[f.own, f.deleted_request]);
+        let suite = api_suite(None, steps_for(&[f.own, f.deleted_request]));
         let api = suite.api().unwrap();
         assert_eq!(
             references(&suite, &f.collections),
@@ -166,14 +157,7 @@ mod tests {
             LoadEndpoint::new(f.other),
             LoadEndpoint::new(f.deleted_collection),
         ];
-        let suite = TestSuite::new(
-            "Load",
-            Some(f.own.collection_id),
-            SuiteKind::Load(LoadTest {
-                endpoints,
-                ..LoadTest::default()
-            }),
-        );
+        let suite = load_test(Some(f.own.collection_id), endpoints);
         assert_eq!(
             problems(&suite, &f.collections),
             vec![
@@ -188,11 +172,11 @@ mod tests {
         let f = fixture();
         assert!(
             problems(
-                &api_suite(Some(f.own.collection_id), &[f.own]),
+                &api_suite(Some(f.own.collection_id), steps_for(&[f.own])),
                 &f.collections
             )
             .is_empty()
         );
-        assert!(problems(&api_suite(None, &[]), &f.collections).is_empty());
+        assert!(problems(&api_suite(None, steps_for(&[])), &f.collections).is_empty());
     }
 }

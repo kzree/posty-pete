@@ -1,0 +1,143 @@
+//! Builders for suites, steps, step results and run records in tests.
+
+use std::time::Duration;
+
+use chrono::{DateTime, TimeDelta, Utc};
+use uuid::Uuid;
+
+use super::{
+    ApiRunRecord, ApiSuite, LoadEndpoint, LoadTest, RequestRef, ResponsePreview, RunEvent,
+    RunOutcome, RunRecordSummary, Step, StepResult, StepState, StoredStepResult, StoredStepState,
+    SuiteKind, SuiteType, Tally, TestRunRecord, TestSuite,
+};
+use crate::body_format::BodyFormat;
+
+/// How long every built step result took.
+pub const STEP_ELAPSED: Duration = Duration::from_millis(12);
+
+/// A reference to a request that doesn't exist.
+pub fn request_ref() -> RequestRef {
+    RequestRef {
+        collection_id: Uuid::new_v4(),
+        request_id: Uuid::new_v4(),
+    }
+}
+
+/// A step for a request that doesn't exist.
+pub fn step() -> Step {
+    Step::new(request_ref())
+}
+
+pub fn steps(count: usize) -> Vec<Step> {
+    (0..count).map(|_| step()).collect()
+}
+
+pub fn steps_for(requests: &[RequestRef]) -> Vec<Step> {
+    requests.iter().copied().map(Step::new).collect()
+}
+
+pub fn api_steps(steps: Vec<Step>) -> ApiSuite {
+    ApiSuite {
+        steps,
+        ..ApiSuite::default()
+    }
+}
+
+/// An API suite named "Smoke".
+pub fn api_suite(collection_id: Option<Uuid>, steps: Vec<Step>) -> TestSuite {
+    TestSuite::new("Smoke", collection_id, SuiteKind::Api(api_steps(steps)))
+}
+
+/// A load test named "Load".
+pub fn load_test(collection_id: Option<Uuid>, endpoints: Vec<LoadEndpoint>) -> TestSuite {
+    let load = LoadTest {
+        endpoints,
+        ..LoadTest::default()
+    };
+    TestSuite::new("Load", collection_id, SuiteKind::Load(load))
+}
+
+/// A suite without steps or endpoints.
+pub fn empty_suite(name: &str, collection_id: Option<Uuid>, suite_type: SuiteType) -> TestSuite {
+    TestSuite::new(name, collection_id, SuiteKind::new(suite_type))
+}
+
+/// The first iteration's result for the suite's first step.
+pub fn step_result(step: &Step, state: StepState) -> StepResult {
+    step_result_at(0, 0, step, state)
+}
+
+/// A result named "Step" that took [`STEP_ELAPSED`], without a response.
+pub fn step_result_at(iteration: usize, index: usize, step: &Step, state: StepState) -> StepResult {
+    StepResult {
+        iteration,
+        index,
+        step_id: step.id,
+        name: "Step".into(),
+        state,
+        elapsed: STEP_ELAPSED,
+        checks: Vec::new(),
+        extracted: Vec::new(),
+        error: None,
+        response: None,
+    }
+}
+
+pub fn step_finished(iteration: usize, index: usize, step: &Step, state: StepState) -> RunEvent {
+    RunEvent::StepFinished(step_result_at(iteration, index, step, state))
+}
+
+/// A 200 response with a JSON `body`.
+pub fn json_response(body: &str) -> ResponsePreview {
+    ResponsePreview {
+        status: 200,
+        status_text: "200 OK".into(),
+        headers: vec![("content-type".into(), "application/json".into())],
+        body: body.into(),
+        body_format: BodyFormat::Json,
+        truncated: false,
+    }
+}
+
+/// The first step's stored result: 200 after [`STEP_ELAPSED`].
+pub fn stored_result(step_id: Uuid, name: &str, state: StoredStepState) -> StoredStepResult {
+    StoredStepResult {
+        index: 0,
+        step_id,
+        name: name.into(),
+        state,
+        elapsed_ms: STEP_ELAPSED.as_millis() as u64,
+        checks: Vec::new(),
+        extracted: Vec::new(),
+        error: None,
+        status: Some(200),
+    }
+}
+
+/// A failed API run of two iterations, one step passed and one failed, that
+/// took 800 ms. `results` are the iterations it kept.
+pub fn api_run_record(
+    suite_id: Uuid,
+    started_at: DateTime<Utc>,
+    step_ids: Vec<Uuid>,
+    results: Vec<Vec<StoredStepResult>>,
+) -> TestRunRecord {
+    TestRunRecord {
+        suite_id,
+        started_at,
+        finished_at: started_at + TimeDelta::seconds(1),
+        outcome: RunOutcome::Failed,
+        summary: RunRecordSummary::Api(ApiRunRecord {
+            tally: Tally {
+                passed: 1,
+                failed: 1,
+                skipped: 0,
+            },
+            duration_ms: 800,
+            step_ids,
+            iterations: 2,
+            results,
+            data_file_error: None,
+        }),
+    }
+}

@@ -110,7 +110,7 @@ impl ShownResult {
 /// A step result as the result tab lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ResultRows {
-    /// E.g. "Failed · 84 ms".
+    /// E.g. "Failed · 12 ms".
     pub headline: String,
     /// E.g. "1 of 3 checks failed".
     pub checks_summary: Option<String>,
@@ -316,28 +316,18 @@ impl TestSuiteView {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use domain::{
         send_error::SendError,
-        test_suite::{CheckOutcome, CheckResult, ExtractedValue},
+        test_suite::{
+            CheckOutcome, CheckResult, ExtractedValue,
+            test_support::{step, step_result},
+        },
     };
 
     use super::*;
 
     fn result(state: StepState) -> StepResult {
-        StepResult {
-            iteration: 0,
-            index: 0,
-            step_id: Uuid::new_v4(),
-            name: "Login".into(),
-            state,
-            elapsed: Duration::from_millis(84),
-            checks: Vec::new(),
-            extracted: Vec::new(),
-            error: None,
-            response: None,
-        }
+        step_result(&step(), state)
     }
 
     fn outcome(label: &str, passed: bool, expected: &str, actual: &str) -> CheckOutcome {
@@ -378,7 +368,7 @@ mod tests {
 
         let rows = result_rows(&failed);
 
-        assert_eq!(rows.headline, "Failed · 84 ms");
+        assert_eq!(rows.headline, "Failed · 12 ms");
         assert_eq!(rows.checks_summary.as_deref(), Some("1 of 2 checks failed"));
         assert_eq!(
             rows.checks,
@@ -425,7 +415,7 @@ mod tests {
             hint: Some("Is the server running?".into()),
         });
         let rows = result_rows(&error);
-        assert_eq!(rows.headline, "Error · 84 ms");
+        assert_eq!(rows.headline, "Error · 12 ms");
         assert_eq!(rows.checks_summary, None);
         assert_eq!(
             rows.error,

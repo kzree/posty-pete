@@ -1,8 +1,6 @@
-use std::time::Duration;
-
-use domain::{
-    body_format::BodyFormat,
-    test_suite::{ResponsePreview, RunEvent, StepProgress, StepResult, StepState},
+use domain::test_suite::{
+    RunEvent, StepProgress, StepResult, StepState,
+    test_support::{STEP_ELAPSED, json_response, step_result},
 };
 
 use super::*;
@@ -10,23 +8,8 @@ use crate::test_suite_view::step_result::{DetailsTab, ShownResult};
 
 fn result(step: &Step, state: StepState, body: &str) -> StepResult {
     StepResult {
-        iteration: 0,
-        index: 0,
-        step_id: step.id,
-        name: "Health".into(),
-        state,
-        elapsed: Duration::from_millis(7),
-        checks: Vec::new(),
-        extracted: Vec::new(),
-        error: None,
-        response: Some(ResponsePreview {
-            status: 200,
-            status_text: "200 OK".into(),
-            headers: vec![("content-type".into(), "application/json".into())],
-            body: body.into(),
-            body_format: BodyFormat::Json,
-            truncated: false,
-        }),
+        response: Some(json_response(body)),
+        ..step_result(step, state)
     }
 }
 
@@ -138,7 +121,7 @@ fn a_step_run_alone_shows_over_the_runs_result(cx: &mut TestAppContext) {
         view.read_with(cx, |view, _| view.step_progress(step.id)),
         Some(StepProgress::Done {
             state: StepState::Passed,
-            elapsed: Duration::from_millis(7),
+            elapsed: STEP_ELAPSED,
         })
     );
 

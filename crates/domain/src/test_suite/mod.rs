@@ -13,6 +13,8 @@ mod edit;
 mod references;
 mod run_record;
 mod runner;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 
 pub use api::*;
 pub use edit::{
@@ -305,14 +307,7 @@ impl Default for RunDuration {
 mod tests {
     use serde_json::json;
 
-    use super::*;
-
-    fn request_ref() -> RequestRef {
-        RequestRef {
-            collection_id: Uuid::new_v4(),
-            request_id: Uuid::new_v4(),
-        }
-    }
+    use super::{test_support::request_ref, *};
 
     fn round_trip(suite: &TestSuite) -> TestSuite {
         serde_json::from_str(&serde_json::to_string(suite).unwrap()).unwrap()

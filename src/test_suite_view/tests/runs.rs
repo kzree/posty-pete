@@ -1,9 +1,8 @@
-use std::time::Duration;
-
 use chrono::{DateTime, TimeDelta, Utc};
 use domain::test_suite::{
-    ApiRunRecord, RunKind, RunOutcome, RunRecordSummary, StepProgress, StepState, StoredStepResult,
-    StoredStepState, Tally, TestRunListing, TestRunRecord,
+    RunKind, RunOutcome, StepProgress, StepState, StoredStepState, Tally, TestRunListing,
+    TestRunRecord,
+    test_support::{STEP_ELAPSED, api_run_record, stored_result},
 };
 
 use super::*;
@@ -58,45 +57,15 @@ fn listing(id: i64, suite_id: Uuid) -> TestRunListing {
     }
 }
 
-fn stored(step: &Step, name: &str, state: StoredStepState) -> StoredStepResult {
-    StoredStepResult {
-        index: 0,
-        step_id: step.id,
-        name: name.into(),
-        state,
-        elapsed_ms: 9,
-        checks: Vec::new(),
-        extracted: Vec::new(),
-        error: None,
-        status: Some(500),
-    }
-}
-
 /// Two iterations, of which only the first kept its step results.
 fn run_record(suite: &TestSuite) -> TestRunRecord {
     let api = suite.api().unwrap();
-    let (first, second) = (&api.steps[0], &api.steps[1]);
-    TestRunRecord {
-        suite_id: suite.id,
-        started_at: started_at(),
-        finished_at: started_at() + TimeDelta::seconds(1),
-        outcome: RunOutcome::Failed,
-        summary: RunRecordSummary::Api(ApiRunRecord {
-            tally: Tally {
-                passed: 1,
-                failed: 1,
-                skipped: 0,
-            },
-            duration_ms: 800,
-            step_ids: vec![first.id, second.id],
-            iterations: 2,
-            results: vec![vec![
-                stored(first, "Health then", StoredStepState::Passed),
-                stored(second, "Ping", StoredStepState::Failed),
-            ]],
-            data_file_error: None,
-        }),
-    }
+    let (first, second) = (api.steps[0].id, api.steps[1].id);
+    let results = vec![
+        stored_result(first, "Health then", StoredStepState::Passed),
+        stored_result(second, "Ping", StoredStepState::Failed),
+    ];
+    api_run_record(suite.id, started_at(), vec![first, second], vec![results])
 }
 
 fn opened_run(view: &Entity<TestSuiteView>, cx: &mut VisualTestContext) -> Option<i64> {
@@ -174,7 +143,7 @@ fn a_past_run_shows_its_steps_and_results(cx: &mut TestAppContext) {
             rows[1].progress,
             StepProgress::Done {
                 state: StepState::Failed,
-                elapsed: Duration::from_millis(9),
+                elapsed: STEP_ELAPSED,
             }
         );
         assert_eq!(view.shown_past_step(&rows), Some(second));

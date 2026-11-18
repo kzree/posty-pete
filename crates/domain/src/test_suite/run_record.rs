@@ -329,36 +329,10 @@ mod tests {
     use crate::{
         body_format::BodyFormat,
         test_suite::{
-            ApiSuite, DataFileError, MAX_RESULT_CHARS, RequestRef, ResponsePreview, RunEvent,
-            RunSummary, Step,
+            DataFileError, MAX_RESULT_CHARS, ResponsePreview, RunEvent, RunSummary,
+            test_support::{api_steps, step_result_at, steps},
         },
     };
-
-    fn suite(steps: usize) -> ApiSuite {
-        let request = RequestRef {
-            collection_id: Uuid::new_v4(),
-            request_id: Uuid::new_v4(),
-        };
-        ApiSuite {
-            steps: (0..steps).map(|_| Step::new(request)).collect(),
-            ..ApiSuite::default()
-        }
-    }
-
-    fn result(iteration: usize, index: usize, step: &Step, state: StepState) -> StepResult {
-        StepResult {
-            iteration,
-            index,
-            step_id: step.id,
-            name: format!("Step {index}"),
-            state,
-            elapsed: Duration::from_millis(12),
-            checks: Vec::new(),
-            extracted: Vec::new(),
-            error: None,
-            response: None,
-        }
-    }
 
     fn started(iterations: usize, steps: usize) -> RunEvent {
         RunEvent::Started { steps, iterations }
@@ -376,7 +350,7 @@ mod tests {
 
     #[test]
     fn a_running_run_has_no_record() {
-        let suite = suite(1);
+        let suite = api_steps(steps(1));
         let mut progress = RunProgress::new(&suite);
         progress.apply(started(1, 1));
         assert!(api(&progress).is_none());
@@ -384,12 +358,12 @@ mod tests {
 
     #[test]
     fn outcomes_follow_the_phase_and_failures() {
-        let suite = suite(1);
+        let suite = api_steps(steps(1));
         let step = &suite.steps[0];
         let end = |state, event: fn(RunSummary) -> RunEvent| {
             let mut progress = RunProgress::new(&suite);
             progress.apply(started(1, 1));
-            progress.apply(RunEvent::StepFinished(result(0, 0, step, state)));
+            progress.apply(RunEvent::StepFinished(step_result_at(0, 0, step, state)));
             let failed = usize::from(state != StepState::Passed);
             progress.apply(event(RunSummary {
                 failed,
@@ -422,9 +396,9 @@ mod tests {
 
     #[test]
     fn results_keep_checks_and_status_but_no_response() {
-        let suite = suite(2);
+        let suite = api_steps(steps(2));
         let (a, b) = (&suite.steps[0], &suite.steps[1]);
-        let mut first = result(0, 0, a, StepState::Failed);
+        let mut first = step_result_at(0, 0, a, StepState::Failed);
         first.checks = vec![CheckOutcome {
             label: "Status is 200".into(),
             result: CheckResult {
@@ -446,7 +420,7 @@ mod tests {
             body_format: BodyFormat::Text,
             truncated: false,
         });
-        let mut second = result(0, 1, b, StepState::Error);
+        let mut second = step_result_at(0, 1, b, StepState::Error);
         second.error = Some(SendError::new("connection refused"));
 
         let mut progress = RunProgress::new(&suite);
@@ -479,13 +453,13 @@ mod tests {
 
     #[test]
     fn only_the_first_iterations_keep_results() {
-        let suite = suite(1);
+        let suite = api_steps(steps(1));
         let step = &suite.steps[0];
         let iterations = MAX_STORED_ITERATIONS + 5;
         let mut progress = RunProgress::new(&suite);
         progress.apply(started(iterations, 1));
         for iteration in 0..iterations {
-            progress.apply(RunEvent::StepFinished(result(
+            progress.apply(RunEvent::StepFinished(step_result_at(
                 iteration,
                 0,
                 step,

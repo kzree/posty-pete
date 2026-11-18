@@ -14,7 +14,7 @@ use crate::{
     request::{Auth, KeyValue, Request},
     send_error,
     store::test_support::TempDir,
-    test_suite::{ExtractSource, RequestRef},
+    test_suite::{ExtractSource, RequestRef, test_support::api_steps},
 };
 
 fn row(key: &str, value: &str) -> KeyValue {
@@ -131,13 +131,6 @@ fn context(collection: Collection) -> RunContext {
     }
 }
 
-fn suite(steps: Vec<Step>) -> ApiSuite {
-    ApiSuite {
-        steps,
-        ..ApiSuite::default()
-    }
-}
-
 fn run_all(suite: ApiSuite, context: RunContext) -> Vec<RunEvent> {
     let (handle, events) = spawn_api_run(client(), suite, context);
     let events = block_on(events.collect());
@@ -179,7 +172,7 @@ fn steps_run_in_order_and_disabled_ones_are_skipped() {
     steps[2].name = Some("Third".into());
     let ids: Vec<Uuid> = steps.iter().map(|s| s.id).collect();
 
-    let events = run_all(suite(steps), context(collection));
+    let events = run_all(api_steps(steps), context(collection));
 
     assert!(matches!(
         events[0],
@@ -240,7 +233,7 @@ fn extracted_values_win_over_the_collection_in_later_steps() {
     )];
     let me = Step::new(refs[1]);
 
-    let events = run_all(suite(vec![login, me]), context(collection));
+    let events = run_all(api_steps(vec![login, me]), context(collection));
 
     let results = results(&events);
     assert_eq!(
@@ -289,7 +282,10 @@ fn failing_checks_and_extractions_fail_the_step_and_the_run_continues() {
     let mut passing = Step::new(refs[2]);
     passing.checks = vec![Check::StatusEquals { status: 200 }];
 
-    let events = run_all(suite(vec![failing, missing, passing]), context(collection));
+    let events = run_all(
+        api_steps(vec![failing, missing, passing]),
+        context(collection),
+    );
 
     let results = results(&events);
     let states: Vec<_> = results.iter().map(|r| r.state).collect();
@@ -320,7 +316,7 @@ fn a_deleted_request_fails_its_step_and_the_run_continues() {
     });
 
     let events = run_all(
-        suite(vec![deleted, Step::new(refs[0])]),
+        api_steps(vec![deleted, Step::new(refs[0])]),
         context(collection),
     );
 
@@ -357,7 +353,7 @@ fn a_send_error_fails_its_step_with_the_error() {
         .push(crate::collection::Item::Request(unreachable));
 
     let events = run_all(
-        suite(vec![Step::new(unreachable_ref), Step::new(refs[0])]),
+        api_steps(vec![Step::new(unreachable_ref), Step::new(refs[0])]),
         context(collection),
     );
 
@@ -375,7 +371,7 @@ fn cancelling_aborts_the_request_in_flight_and_stops_the_run() {
     let (collection, refs) = collection(addr, &["/a", "/hang", "/c"]);
     let steps = refs.into_iter().map(Step::new).collect();
 
-    let (handle, mut events) = spawn_api_run(client(), suite(steps), context(collection));
+    let (handle, mut events) = spawn_api_run(client(), api_steps(steps), context(collection));
     let mut received = Vec::new();
     while !matches!(
         received.last(),
@@ -414,7 +410,7 @@ fn checks_see_the_whole_body_and_the_preview_is_capped() {
     let mut step = Step::new(refs[0]);
     step.checks = vec![Check::BodyContains { text: "END".into() }];
 
-    let events = run_all(suite(vec![step]), context(collection));
+    let events = run_all(api_steps(vec![step]), context(collection));
 
     let result = results(&events)[0];
     assert_eq!(result.state, StepState::Passed);
@@ -435,7 +431,7 @@ fn checks_see_the_whole_body_and_the_preview_is_capped() {
 fn json_preview_is_pretty_printed_and_not_truncated() {
     let (addr, _) = serve(|_| Some(json(r#"{"a":1}"#)));
     let (collection, refs) = collection(addr, &["/a"]);
-    let events = run_all(suite(vec![Step::new(refs[0])]), context(collection));
+    let events = run_all(api_steps(vec![Step::new(refs[0])]), context(collection));
     let preview = results(&events)[0].response.clone().unwrap();
     assert_eq!(preview.body, "{\n  \"a\": 1\n}");
     assert_eq!(preview.body_format, BodyFormat::Json);
