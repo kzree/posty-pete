@@ -62,6 +62,7 @@ use crate::{
         tests_panel::TestsPanel,
     },
     status_bar::StatusBar,
+    test_runs::TestRuns,
     test_suite_view::TestSuiteView,
     test_suites::TestSuites,
     ui::loading_bar::LoadingBar,
@@ -141,7 +142,7 @@ pub struct Workspace {
     closing: bool,
     command_palette_subscription: Option<Subscription>,
     pending: Option<send::PendingSend>,
-    test_runs: test_runs::TestRuns,
+    test_runs: Entity<TestRuns>,
     left_panel: LeftPanelState,
     main_layout: Entity<ResizableState>,
     request_response_layout: Entity<ResizableState>,
@@ -168,9 +169,7 @@ impl Workspace {
             workspace.subscribe_history(window, cx),
             workspace.subscribe_collections(window, cx),
             workspace.subscribe_shared_environments(window, cx),
-            workspace.subscribe_test_suites(window, cx),
-            workspace.subscribe_tests_panel(window, cx),
-            workspace.subscribe_test_suite_view(window, cx),
+            workspace.subscribe_tests(window, cx),
             Self::subscribe_settings(window, cx),
             workspace.subscribe_library(window, cx),
             workspace.subscribe_collection_view(window, cx),
@@ -225,6 +224,7 @@ impl Workspace {
         let collections = cx.new(Collections::new);
         let shared_environments = cx.new(SharedEnvironments::new);
         let test_suites = cx.new(TestSuites::new);
+        let test_runs = cx.new(|_| TestRuns::default());
 
         Self {
             request_editor,
@@ -259,7 +259,7 @@ impl Workspace {
             closing: false,
             command_palette_subscription: None,
             pending: None,
-            test_runs: test_runs::TestRuns::default(),
+            test_runs,
             left_panel,
             main_layout: cx.new(|_| ResizableState::default()),
             request_response_layout: cx.new(|_| ResizableState::default()),
@@ -304,42 +304,6 @@ impl Workspace {
             &self.shared_environments,
             window,
             |this, _, event, window, cx| this.on_shared_environments_event(event, window, cx),
-        )]
-    }
-
-    fn subscribe_test_suites(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<Subscription> {
-        vec![
-            cx.subscribe_in(&self.test_suites, window, |this, _, event, window, cx| {
-                this.on_test_suites_event(event, window, cx)
-            }),
-        ]
-    }
-
-    fn subscribe_tests_panel(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<Subscription> {
-        vec![
-            cx.subscribe_in(&self.tests_panel, window, |this, _, event, window, cx| {
-                this.on_tests_panel_event(event, window, cx)
-            }),
-        ]
-    }
-
-    fn subscribe_test_suite_view(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Vec<Subscription> {
-        vec![cx.subscribe_in(
-            &self.test_suite_view,
-            window,
-            |this, _, event, window, cx| this.on_test_suite_view_event(event, window, cx),
         )]
     }
 

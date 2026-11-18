@@ -25,7 +25,7 @@ impl Workspace {
                 && self.test_suite_view.read(cx).can_run(),
             suite_running: self
                 .current_test_suite()
-                .is_some_and(|id| self.test_runs.is_running(id)),
+                .is_some_and(|id| self.test_runs.read(cx).is_running(id)),
         }
     }
 
@@ -76,7 +76,7 @@ impl Workspace {
             Command::NewApiTestSuite => self.create_test_suite(SuiteType::Api, None, window, cx),
             Command::NewLoadTest => self.create_test_suite(SuiteType::Load, None, window, cx),
             Command::RunTestSuite => self.run_shown_suite(window, cx),
-            Command::StopTestSuite => self.stop_shown_suite(),
+            Command::StopTestSuite => self.stop_shown_suite(cx),
             _ => {}
         }
     }

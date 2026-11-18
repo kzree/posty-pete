@@ -1,6 +1,8 @@
 use std::{collections::HashMap, sync::Arc};
 
-use domain::test_suite::{PREVIEW_ITERATIONS, StepProgress, StepResult, StepState, duration_text};
+use domain::test_suite::{
+    PREVIEW_ITERATIONS, StepProgress, StepResult, StepRun, StepState, duration_text,
+};
 use gpui::{AppContext as _, Context, Entity, SharedString, Window};
 use gpui_component::input::EditorState;
 use uuid::Uuid;
@@ -9,13 +11,6 @@ use super::{TestSuiteView, TestSuiteViewEvent};
 use crate::{settings::AppSettings, ui::response_parts::editor_language};
 
 pub(super) mod render;
-
-/// A step run on its own, outside the suite's runs.
-#[derive(Clone, Debug)]
-pub enum StepRun {
-    Running,
-    Done(Arc<StepResult>),
-}
 
 /// What the step details pane shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

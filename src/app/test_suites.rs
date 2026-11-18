@@ -2,7 +2,7 @@ use domain::{
     recents::Recent,
     test_suite::{self, SuiteType},
 };
-use gpui::{Context, Window};
+use gpui::{Context, Subscription, Window};
 use uuid::Uuid;
 
 use super::{Workspace, routes::AppRoute, show_error};
@@ -14,7 +14,30 @@ use crate::{
 };
 
 impl Workspace {
-    pub(super) fn on_test_suites_event(
+    pub(super) fn subscribe_tests(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Subscription> {
+        vec![
+            cx.subscribe_in(&self.test_suites, window, |this, _, event, window, cx| {
+                this.on_test_suites_event(event, window, cx)
+            }),
+            cx.subscribe(&self.test_runs, |this, _, event, cx| {
+                this.on_test_runs_event(event, cx)
+            }),
+            cx.subscribe_in(&self.tests_panel, window, |this, _, event, window, cx| {
+                this.on_tests_panel_event(event, window, cx)
+            }),
+            cx.subscribe_in(
+                &self.test_suite_view,
+                window,
+                |this, _, event, window, cx| this.on_test_suite_view_event(event, window, cx),
+            ),
+        ]
+    }
+
+    fn on_test_suites_event(
         &mut self,
         event: &TestSuitesEvent,
         window: &mut Window,
@@ -51,7 +74,7 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(super) fn on_tests_panel_event(
+    fn on_tests_panel_event(
         &mut self,
         event: &TestsPanelEvent,
         window: &mut Window,
@@ -79,7 +102,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn on_test_suite_view_event(
+    fn on_test_suite_view_event(
         &mut self,
         event: &TestSuiteViewEvent,
         window: &mut Window,
@@ -100,7 +123,7 @@ impl Workspace {
                 self.open_shared_environments(*id, window, cx)
             }
             TestSuiteViewEvent::Run => self.run_shown_suite(window, cx),
-            TestSuiteViewEvent::Stop => self.stop_shown_suite(),
+            TestSuiteViewEvent::Stop => self.stop_shown_suite(cx),
             TestSuiteViewEvent::RunStep(step_id) => self.run_single_step(*step_id, window, cx),
             TestSuiteViewEvent::ShowIteration(iteration) => {
                 self.keep_shown_iteration_previews(*iteration, cx)
@@ -170,6 +193,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let previous = self.test_suite_view.read(cx).id();
         let suites = self.test_suites.read(cx);
         let shown = match suites.shared(id) {
             Some(suite) => {
@@ -190,6 +214,10 @@ impl Workspace {
         };
         self.test_suite_view
             .update(cx, |view, cx| view.show(id, shown, window, cx));
+        if let Some(previous) = previous.filter(|&previous| previous != id) {
+            self.test_runs
+                .update(cx, |runs, cx| runs.keep_previews_of(previous, None, cx));
+        }
         self.sync_test_run(cx);
     }
 

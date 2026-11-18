@@ -3,6 +3,7 @@
 
 use std::{
     collections::BTreeMap,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -80,6 +81,13 @@ pub enum StepState {
     Skipped,
     /// No response: the request was deleted or couldn't be sent.
     Error,
+}
+
+/// A step run on its own, outside the suite's runs.
+#[derive(Clone, Debug)]
+pub enum StepRun {
+    Running,
+    Done(Arc<StepResult>),
 }
 
 #[derive(Clone, Debug)]

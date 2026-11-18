@@ -93,7 +93,7 @@ impl Workspace {
 
     /// Asks first if closing would stop test suite runs.
     fn confirm_stopping_runs(&mut self, close: Close, window: &mut Window, cx: &mut Context<Self>) {
-        let running = self.test_runs.running();
+        let running = self.test_runs.read(cx).running();
         if running.is_empty() {
             return self.close(close, window, cx);
         }

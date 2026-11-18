@@ -3,7 +3,9 @@ use std::{collections::HashMap, sync::Arc};
 use domain::{
     collection::Collection,
     environment::Environment,
-    test_suite::{EnvironmentOverride, RequestRef, RunProgress, SuiteKind, SuiteType, TestSuite},
+    test_suite::{
+        EnvironmentOverride, RequestRef, RunProgress, StepRun, SuiteKind, SuiteType, TestSuite,
+    },
 };
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement, IntoElement,
@@ -24,7 +26,6 @@ use runs::Runs;
 pub use runs::SuiteTab;
 use step_details::StepDetails;
 use step_result::ResultPane;
-pub use step_result::StepRun;
 use typed::{TypedEdit, TypedEdits};
 
 mod fields;

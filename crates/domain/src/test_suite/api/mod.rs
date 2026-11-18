@@ -19,6 +19,6 @@ pub use progress::{PREVIEW_ITERATIONS, RunPhase, RunProgress, StepProgress, dura
 pub use response_query::MAX_RESULT_CHARS;
 pub use run::{
     CheckOutcome, DELETED_REQUEST, ExtractedValue, PREVIEW_BODY_BYTES, ResponsePreview, RunEvent,
-    RunEvents, RunSummary, RunVariables, StepResult, StepState, Tally, spawn_api_run,
+    RunEvents, RunSummary, RunVariables, StepResult, StepRun, StepState, Tally, spawn_api_run,
     spawn_single_step,
 };

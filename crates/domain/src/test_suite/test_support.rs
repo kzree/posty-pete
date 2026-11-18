@@ -7,14 +7,19 @@ use uuid::Uuid;
 
 use super::{
     ApiRunRecord, ApiSuite, LoadEndpoint, LoadTest, RequestRef, ResponsePreview, RunEvent,
-    RunOutcome, RunRecordSummary, RunSummary, Step, StepResult, StepState, StoredStepResult,
-    SuiteKind, SuiteType, Tally, TestRunRecord, TestSuite,
+    RunHandle, RunOutcome, RunRecordSummary, RunSummary, Step, StepResult, StepState,
+    StoredStepResult, SuiteKind, SuiteType, Tally, TestRunRecord, TestSuite,
 };
 use crate::body_format::BodyFormat;
 
 /// An API run record's `summary` JSON as saved before task 157: three
 /// steps over two iterations, with checks, extracted values and errors.
 pub const API_RUN_RECORD_V1: &str = include_str!("fixtures/api_run_record_v1.json");
+
+/// A run handle not tied to a run, and what resolves once it's dropped.
+pub fn run_handle() -> (RunHandle, futures::channel::oneshot::Receiver<()>) {
+    RunHandle::new()
+}
 
 /// How long every built step result took.
 pub const STEP_ELAPSED: Duration = Duration::from_millis(12);
