@@ -57,7 +57,9 @@ impl SettingsSection {
         match self {
             Self::General => "How the app starts and when it asks before discarding changes.",
             Self::Appearance => "Theme, fonts and how responses are displayed.",
-            Self::Requests => "Defaults for sending requests: timeout, redirects, TLS and proxy.",
+            Self::Requests => {
+                "Defaults for sending requests: timeout, redirects, TLS, proxy and load test caps."
+            }
             Self::HistoryAndData => "How long history is kept and where your data is stored.",
             Self::Ai => {
                 "Optional AI features, their provider, and the MCP server for AI assistants."
@@ -72,7 +74,7 @@ impl SettingsSection {
         match self {
             Self::General => &["startup", "session", "preferences"],
             Self::Appearance => &["theme", "colour", "color", "font", "dark", "light"],
-            Self::Requests => &["timeout", "proxy", "tls", "redirects", "network"],
+            Self::Requests => &["timeout", "proxy", "tls", "redirects", "network", "load"],
             Self::HistoryAndData => &["retention", "storage", "folder", "privacy"],
             Self::Ai => &["assistant", "mcp", "claude", "llm", "model"],
             Self::Shortcuts => &["keyboard", "keybindings", "hotkeys"],
@@ -106,6 +108,7 @@ pub enum SettingsGroup {
     Connection,
     Redirects,
     Headers,
+    LoadTests,
     History,
     Data,
     Ai,
@@ -122,7 +125,7 @@ pub enum SettingsGroup {
 }
 
 impl SettingsGroup {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::Startup,
         Self::Editing,
         Self::Interface,
@@ -130,6 +133,7 @@ impl SettingsGroup {
         Self::Connection,
         Self::Redirects,
         Self::Headers,
+        Self::LoadTests,
         Self::History,
         Self::Data,
         Self::Ai,
@@ -155,6 +159,7 @@ impl SettingsGroup {
             Self::Connection => "requests-connection",
             Self::Redirects => "requests-redirects",
             Self::Headers => "requests-headers",
+            Self::LoadTests => "requests-load-tests",
             Self::History => "history",
             Self::Data => "data",
             Self::Ai => "ai-general",
@@ -180,6 +185,7 @@ impl SettingsGroup {
             Self::Connection => "Connection",
             Self::Redirects => "Redirects",
             Self::Headers => "Headers",
+            Self::LoadTests => "Load tests",
             Self::History => "History",
             Self::Data => "Data",
             Self::Ai => "AI",
@@ -201,7 +207,7 @@ impl SettingsGroup {
         match self {
             Self::Startup | Self::Editing => S::General,
             Self::Interface | Self::Editors => S::Appearance,
-            Self::Connection | Self::Redirects | Self::Headers => S::Requests,
+            Self::Connection | Self::Redirects | Self::Headers | Self::LoadTests => S::Requests,
             Self::History | Self::Data => S::HistoryAndData,
             Self::Ai
             | Self::Provider
@@ -238,6 +244,8 @@ pub enum Setting {
     FollowRedirects,
     MaxRedirects,
     UserAgent,
+    LoadMaxVirtualUsers,
+    LoadMaxRequestsPerSecond,
     HistoryRetention,
     ClearHistory,
     ClearTestRuns,
@@ -284,7 +292,7 @@ const fn info(
 
 impl Setting {
     /// The rows other than shortcuts, in page order.
-    pub const ROWS: [Self; 37] = [
+    pub const ROWS: [Self; 39] = [
         Self::RestoreSession,
         Self::CheckForUpdates,
         Self::ConfirmDiscard,
@@ -302,6 +310,8 @@ impl Setting {
         Self::FollowRedirects,
         Self::MaxRedirects,
         Self::UserAgent,
+        Self::LoadMaxVirtualUsers,
+        Self::LoadMaxRequestsPerSecond,
         Self::HistoryRetention,
         Self::ClearHistory,
         Self::ClearTestRuns,
@@ -435,6 +445,18 @@ impl Setting {
                 G::Headers,
                 "User-Agent",
                 &["header", "browser", "client"],
+            ),
+            Self::LoadMaxVirtualUsers => info(
+                "requests.load-max-virtual-users",
+                G::LoadTests,
+                "Maximum virtual users",
+                &["load", "concurrency", "concurrent", "cap", "limit", "tests"],
+            ),
+            Self::LoadMaxRequestsPerSecond => info(
+                "requests.load-max-requests-per-second",
+                G::LoadTests,
+                "Maximum requests per second",
+                &["load", "rate", "rps", "throughput", "cap", "limit", "users"],
             ),
             Self::HistoryRetention => info(
                 "history.retention",
@@ -854,6 +876,27 @@ mod tests {
         assert_eq!(
             Setting::Shortcut(Shortcut::Save).location(),
             "Shortcuts › Requests"
+        );
+    }
+
+    #[test]
+    fn load_caps_are_found_by_load_words() {
+        for setting in [
+            Setting::LoadMaxVirtualUsers,
+            Setting::LoadMaxRequestsPerSecond,
+        ] {
+            assert_eq!(setting.location(), "Requests › Load tests");
+            assert!(setting.keywords().contains(&"load"), "{setting:?}");
+        }
+        assert!(
+            Setting::LoadMaxVirtualUsers
+                .keywords()
+                .contains(&"concurrency")
+        );
+        assert!(
+            Setting::LoadMaxRequestsPerSecond
+                .keywords()
+                .contains(&"rate")
         );
     }
 

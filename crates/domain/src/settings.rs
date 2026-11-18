@@ -107,6 +107,9 @@ pub struct RequestSettings {
     pub proxy_url: String,
     /// Empty means none.
     pub user_agent: String,
+    /// Caps what a load test may ask for; higher values are clamped.
+    pub load_max_virtual_users: u32,
+    pub load_max_requests_per_second: u32,
 }
 
 impl RequestSettings {
@@ -114,6 +117,21 @@ impl RequestSettings {
     pub const TIMEOUT_SECS: RangeInclusive<u32> = 0..=3600;
     pub const DEFAULT_MAX_REDIRECTS: u32 = 10;
     pub const MAX_REDIRECTS: RangeInclusive<u32> = 1..=50;
+    pub const DEFAULT_LOAD_MAX_VIRTUAL_USERS: u32 = 500;
+    pub const LOAD_MAX_VIRTUAL_USERS: RangeInclusive<u32> = 1..=10_000;
+    pub const DEFAULT_LOAD_MAX_REQUESTS_PER_SECOND: u32 = 2_000;
+    pub const LOAD_MAX_REQUESTS_PER_SECOND: RangeInclusive<u32> = 1..=100_000;
+
+    pub fn load_max_virtual_users(&self) -> u32 {
+        clamp(self.load_max_virtual_users, &Self::LOAD_MAX_VIRTUAL_USERS)
+    }
+
+    pub fn load_max_requests_per_second(&self) -> u32 {
+        clamp(
+            self.load_max_requests_per_second,
+            &Self::LOAD_MAX_REQUESTS_PER_SECOND,
+        )
+    }
 }
 
 impl Default for RequestSettings {
@@ -126,6 +144,8 @@ impl Default for RequestSettings {
             proxy: ProxyMode::default(),
             proxy_url: String::new(),
             user_agent: String::new(),
+            load_max_virtual_users: Self::DEFAULT_LOAD_MAX_VIRTUAL_USERS,
+            load_max_requests_per_second: Self::DEFAULT_LOAD_MAX_REQUESTS_PER_SECOND,
         }
     }
 }
@@ -237,6 +257,38 @@ mod tests {
         assert!(requests.verify_tls);
         assert_eq!(requests.proxy, ProxyMode::System);
         assert_eq!(requests.user_agent, "");
+        assert_eq!(requests.load_max_virtual_users, 500);
+        assert_eq!(requests.load_max_requests_per_second, 2_000);
+    }
+
+    #[test]
+    fn requests_from_before_load_caps_load_default_caps() {
+        let settings: Settings = serde_json::from_str(
+            r#"{"requests":{"timeout_secs":5,"follow_redirects":true,"max_redirects":10,
+                "verify_tls":true,"proxy":"system","proxy_url":"","user_agent":""}}"#,
+        )
+        .unwrap();
+        assert_eq!(settings.requests.timeout_secs, 5);
+        assert_eq!(settings.requests.load_max_virtual_users(), 500);
+        assert_eq!(settings.requests.load_max_requests_per_second(), 2_000);
+    }
+
+    #[test]
+    fn load_caps_from_the_file_are_clamped() {
+        let low = RequestSettings {
+            load_max_virtual_users: 0,
+            load_max_requests_per_second: 0,
+            ..RequestSettings::default()
+        };
+        assert_eq!(low.load_max_virtual_users(), 1);
+        assert_eq!(low.load_max_requests_per_second(), 1);
+        let high = RequestSettings {
+            load_max_virtual_users: 50_000,
+            load_max_requests_per_second: u32::MAX,
+            ..RequestSettings::default()
+        };
+        assert_eq!(high.load_max_virtual_users(), 10_000);
+        assert_eq!(high.load_max_requests_per_second(), 100_000);
     }
 
     #[test]
@@ -263,11 +315,14 @@ mod tests {
                 proxy: ProxyMode::Custom,
                 proxy_url: "http://proxy.local:3128".into(),
                 user_agent: "posty-pete".into(),
+                load_max_virtual_users: 50,
+                load_max_requests_per_second: 750,
             },
             ..Settings::default()
         };
         let json = serde_json::to_string(&settings).unwrap();
         assert!(json.contains(r#""proxy":"custom""#), "{json}");
+        assert!(json.contains(r#""load_max_virtual_users":50"#), "{json}");
         assert_eq!(serde_json::from_str::<Settings>(&json).unwrap(), settings);
     }
 
@@ -276,6 +331,11 @@ mod tests {
         let defaults = RequestSettings::default();
         assert!(RequestSettings::TIMEOUT_SECS.contains(&defaults.timeout_secs));
         assert!(RequestSettings::MAX_REDIRECTS.contains(&defaults.max_redirects));
+        assert!(RequestSettings::LOAD_MAX_VIRTUAL_USERS.contains(&defaults.load_max_virtual_users));
+        assert!(
+            RequestSettings::LOAD_MAX_REQUESTS_PER_SECOND
+                .contains(&defaults.load_max_requests_per_second)
+        );
     }
 
     #[test]

@@ -45,6 +45,8 @@ pub struct RequestsPage {
     max_redirects: Entity<InputState>,
     proxy_url: Entity<InputState>,
     user_agent: Entity<InputState>,
+    load_max_virtual_users: Entity<InputState>,
+    load_max_requests_per_second: Entity<InputState>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -71,6 +73,16 @@ impl RequestsPage {
                 cx,
             )
         });
+        let load_max_virtual_users = cx.new(|cx| {
+            let range = RequestSettings::LOAD_MAX_VIRTUAL_USERS;
+            let value = settings.load_max_virtual_users();
+            number_state(value, *range.start(), *range.end(), window, cx)
+        });
+        let load_max_requests_per_second = cx.new(|cx| {
+            let range = RequestSettings::LOAD_MAX_REQUESTS_PER_SECOND;
+            let value = settings.load_max_requests_per_second();
+            number_state(value, *range.start(), *range.end(), window, cx)
+        });
         let proxy_url = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("http://proxy.example.com:8080")
@@ -93,6 +105,18 @@ impl RequestsPage {
                     s.max_redirects = max;
                 }
             }),
+            on_change(&load_max_virtual_users, cx, |s, text| {
+                if let Some(max) = parse_number(text, &RequestSettings::LOAD_MAX_VIRTUAL_USERS) {
+                    s.load_max_virtual_users = max;
+                }
+            }),
+            on_change(&load_max_requests_per_second, cx, |s, text| {
+                if let Some(max) =
+                    parse_number(text, &RequestSettings::LOAD_MAX_REQUESTS_PER_SECOND)
+                {
+                    s.load_max_requests_per_second = max;
+                }
+            }),
             on_change(&proxy_url, cx, |s, text| s.proxy_url = text.to_owned()),
             on_change(&user_agent, cx, |s, text| s.user_agent = text.to_owned()),
             cx.observe_global::<AppSettings>(|_, cx| cx.notify()),
@@ -103,6 +127,8 @@ impl RequestsPage {
             max_redirects,
             proxy_url,
             user_agent,
+            load_max_virtual_users,
+            load_max_requests_per_second,
             _subscriptions,
         }
     }
@@ -212,6 +238,29 @@ impl RequestsPage {
                 ),
         )
     }
+
+    fn render_load_tests(&self, cx: &App) -> impl IntoElement {
+        let reveal = &self.reveal;
+        group(SettingsGroup::LoadTests)
+            .child(
+                row(reveal, Setting::LoadMaxVirtualUsers, cx)
+                    .description("Load tests asking for more users run with this many.")
+                    .control(
+                        NumberInput::new(&self.load_max_virtual_users)
+                            .accessibility_label("Maximum virtual users")
+                            .w(px(120.)),
+                    ),
+            )
+            .child(
+                row(reveal, Setting::LoadMaxRequestsPerSecond, cx)
+                    .description("Load tests asking for a higher rate run at this rate.")
+                    .control(
+                        NumberInput::new(&self.load_max_requests_per_second)
+                            .accessibility_label("Maximum requests per second")
+                            .w(px(120.)),
+                    ),
+            )
+    }
 }
 
 /// Applies `set` to the request settings with the input's text on every edit.
@@ -245,6 +294,7 @@ impl Render for RequestsPage {
             .child(self.render_connection(cx))
             .child(self.render_redirects(cx))
             .child(self.render_headers(cx))
+            .child(self.render_load_tests(cx))
     }
 }
 
@@ -261,5 +311,15 @@ mod tests {
         assert_eq!(parse_number("", &range), None);
         assert_eq!(parse_number("99999999999", &range), Some(50));
         assert_eq!(parse_number("-1", &range), None);
+    }
+
+    #[test]
+    fn typed_load_caps_are_clamped() {
+        let users = RequestSettings::LOAD_MAX_VIRTUAL_USERS;
+        assert_eq!(parse_number("0", &users), Some(1));
+        assert_eq!(parse_number("20000", &users), Some(10_000));
+        let rate = RequestSettings::LOAD_MAX_REQUESTS_PER_SECOND;
+        assert_eq!(parse_number("2500", &rate), Some(2_500));
+        assert_eq!(parse_number("1000000", &rate), Some(100_000));
     }
 }
