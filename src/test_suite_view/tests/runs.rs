@@ -74,9 +74,7 @@ fn stored(step: &Step, name: &str, state: StoredStepState) -> StoredStepResult {
 
 /// Two iterations, of which only the first kept its step results.
 fn run_record(suite: &TestSuite) -> TestRunRecord {
-    let SuiteKind::Api(api) = &suite.kind else {
-        unreachable!()
-    };
+    let api = suite.api().unwrap();
     let (first, second) = (&api.steps[0], &api.steps[1]);
     TestRunRecord {
         suite_id: suite.id,
@@ -148,9 +146,7 @@ fn runs_load_once_the_tab_shows_them(cx: &mut TestAppContext) {
 fn a_past_run_shows_its_steps_and_results(cx: &mut TestAppContext) {
     let f = fixture();
     let suite = api_suite(None, vec![Step::new(f.health), Step::new(f.ping)]);
-    let SuiteKind::Api(api) = &suite.kind else {
-        unreachable!()
-    };
+    let api = suite.api().unwrap();
     let (first, second) = (api.steps[0].id, api.steps[1].id);
     let (view, _, cx) = open(&f, &suite, cx);
     let seen = record_loads(&view, cx);

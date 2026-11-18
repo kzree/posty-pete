@@ -147,9 +147,7 @@ mod tests {
     fn reports_the_step_or_endpoint_id() {
         let f = fixture();
         let suite = api_suite(None, &[f.own, f.deleted_request]);
-        let SuiteKind::Api(api) = &suite.kind else {
-            unreachable!()
-        };
+        let api = suite.api().unwrap();
         assert_eq!(
             references(&suite, &f.collections),
             vec![BrokenReference {

@@ -11,7 +11,7 @@ use super::{
         Field, SourceKind, check_fields, extraction_fields, same_check_shape,
         same_extraction_shape, with_check_field, with_extraction_field,
     },
-    typed::{TypedEdit, step},
+    typed::TypedEdit,
 };
 
 mod render;
@@ -106,8 +106,8 @@ impl TestSuiteView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.commit_details(window, cx, |suites, id| {
-            test_suite::add_check(suites, id, step_id, check)
+        self.commit_details(window, cx, |suite| {
+            test_suite::add_check(suite, step_id, check)
         });
     }
 
@@ -121,8 +121,8 @@ impl TestSuiteView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.commit_details(window, cx, |suites, id| {
-            test_suite::set_check(suites, id, step_id, index, check)
+        self.commit_details(window, cx, |suite| {
+            test_suite::set_check(suite, step_id, index, check)
         });
     }
 
@@ -133,15 +133,15 @@ impl TestSuiteView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.commit_details(window, cx, |suites, id| {
-            test_suite::remove_check(suites, id, step_id, index)
+        self.commit_details(window, cx, |suite| {
+            test_suite::remove_check(suite, step_id, index)
         });
     }
 
     /// Adds an unnamed extraction from a JSON path.
     pub fn add_extraction(&mut self, step_id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        self.commit_details(window, cx, |suites, id| {
-            test_suite::add_extraction(suites, id, step_id, Extraction::default())
+        self.commit_details(window, cx, |suite| {
+            test_suite::add_extraction(suite, step_id, Extraction::default())
         });
     }
 
@@ -161,8 +161,8 @@ impl TestSuiteView {
             return;
         }
         let extraction = Extraction::new(current.name.clone(), kind.source());
-        self.commit_details(window, cx, |suites, id| {
-            test_suite::set_extraction(suites, id, step_id, index, extraction)
+        self.commit_details(window, cx, |suite| {
+            test_suite::set_extraction(suite, step_id, index, extraction)
         });
     }
 
@@ -173,8 +173,8 @@ impl TestSuiteView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.commit_details(window, cx, |suites, id| {
-            test_suite::remove_extraction(suites, id, step_id, index)
+        self.commit_details(window, cx, |suite| {
+            test_suite::remove_extraction(suite, step_id, index)
         });
     }
 
@@ -190,14 +190,14 @@ impl TestSuiteView {
     }
 
     pub(super) fn step(&self, step_id: Uuid) -> Option<&Step> {
-        step(self.draft.as_ref()?, step_id)
+        self.draft.as_ref()?.api()?.step(step_id)
     }
 
     fn commit_details(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-        f: impl FnOnce(&mut [Arc<TestSuite>], Uuid) -> bool,
+        f: impl FnOnce(&mut Arc<TestSuite>) -> bool,
     ) {
         if self.commit(cx, f) {
             self.sync_details(window, cx);

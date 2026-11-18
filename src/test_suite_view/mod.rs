@@ -25,7 +25,7 @@ pub use runs::SuiteTab;
 use step_details::StepDetails;
 use step_result::ResultPane;
 pub use step_result::StepRun;
-use typed::{TypedEdit, TypedEdits, api_options};
+use typed::{TypedEdit, TypedEdits};
 
 mod fields;
 mod generate;
@@ -169,8 +169,8 @@ impl TestSuiteView {
             .draft
             .as_deref()
             .filter(|_| same)
-            .and_then(api_options)
-            .cloned();
+            .and_then(TestSuite::api)
+            .map(|api| api.options.clone());
         self.loading = matches!(shown, Shown::Loading);
         let stored = match shown {
             Shown::Suite(shown) => {
@@ -269,13 +269,12 @@ impl TestSuiteView {
     fn edit(
         &mut self,
         cx: &mut Context<Self>,
-        f: impl FnOnce(&mut [Arc<TestSuite>], Uuid) -> bool,
+        f: impl FnOnce(&mut Arc<TestSuite>) -> bool,
     ) -> bool {
         let Some(draft) = self.draft.as_mut() else {
             return false;
         };
-        let id = draft.id;
-        let changed = f(std::slice::from_mut(draft), id);
+        let changed = f(draft);
         if changed {
             cx.notify();
         }
@@ -286,7 +285,7 @@ impl TestSuiteView {
     fn commit(
         &mut self,
         cx: &mut Context<Self>,
-        f: impl FnOnce(&mut [Arc<TestSuite>], Uuid) -> bool,
+        f: impl FnOnce(&mut Arc<TestSuite>) -> bool,
     ) -> bool {
         let changed = self.edit(cx, f);
         if changed {

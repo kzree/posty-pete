@@ -1,7 +1,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use chrono::{DateTime, Utc};
-use domain::test_suite::{RunContext, RunEvent, RunHandle, RunProgress, SuiteKind, spawn_api_run};
+use domain::test_suite::{RunContext, RunEvent, RunHandle, RunProgress, spawn_api_run};
 use futures::StreamExt as _;
 use gpui::{Context, Task, Window};
 use uuid::Uuid;
@@ -64,7 +64,7 @@ impl Workspace {
             return;
         }
         self.flush_pending_edits(cx);
-        let Some(SuiteKind::Api(suite)) = self.test_suites.read(cx).get(id).map(|s| &s.kind) else {
+        let Some(suite) = self.test_suites.read(cx).get(id).and_then(|s| s.api()) else {
             return;
         };
         let suite = suite.clone();

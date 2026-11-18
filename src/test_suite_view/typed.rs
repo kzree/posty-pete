@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use domain::test_suite::{self, ApiOptions, Check, Extraction, Step, SuiteKind, TestSuite};
+use domain::test_suite::{self, ApiOptions, Check, Extraction, TestSuite};
 use uuid::Uuid;
 
 use super::fields::{same_check_shape, same_extraction_shape};
@@ -55,24 +55,25 @@ impl TypedEdit {
     /// the step still has one of the same kind at its index, so it never
     /// brings back one that was removed or replaced.
     pub(super) fn apply(&self, mut suite: Arc<TestSuite>) -> Arc<TestSuite> {
-        let id = suite.id;
-        let suites = std::slice::from_mut(&mut suite);
         match self {
             Self::Name(name) => {
-                test_suite::rename(suites, id, name.clone());
+                let id = suite.id;
+                test_suite::rename(std::slice::from_mut(&mut suite), id, name.clone());
             }
-            Self::Repeat(repeat) => set_option(suites, id, |options| options.repeat = *repeat),
-            Self::DelayMs(ms) => set_option(suites, id, |options| options.delay_ms = *ms),
+            Self::Repeat(repeat) => set_option(&mut suite, |options| options.repeat = *repeat),
+            Self::DelayMs(ms) => set_option(&mut suite, |options| options.delay_ms = *ms),
             Self::Check {
                 step_id,
                 index,
                 check,
             } => {
-                let fits = step(&suites[0], *step_id)
+                let fits = suite
+                    .api()
+                    .and_then(|api| api.step(*step_id))
                     .and_then(|step| step.checks.get(*index))
                     .is_some_and(|stored| same_check_shape(stored, check));
                 if fits {
-                    test_suite::set_check(suites, id, *step_id, *index, check.clone());
+                    test_suite::set_check(&mut suite, *step_id, *index, check.clone());
                 }
             }
             Self::Extraction {
@@ -80,11 +81,13 @@ impl TypedEdit {
                 index,
                 extraction,
             } => {
-                let fits = step(&suites[0], *step_id)
+                let fits = suite
+                    .api()
+                    .and_then(|api| api.step(*step_id))
                     .and_then(|step| step.extract.get(*index))
                     .is_some_and(|stored| same_extraction_shape(stored, extraction));
                 if fits {
-                    test_suite::set_extraction(suites, id, *step_id, *index, extraction.clone());
+                    test_suite::set_extraction(&mut suite, *step_id, *index, extraction.clone());
                 }
             }
         }
@@ -117,30 +120,15 @@ impl TypedEdits {
     }
 }
 
-fn set_option(suites: &mut [Arc<TestSuite>], id: Uuid, f: impl FnOnce(&mut ApiOptions)) {
-    if let Some(mut options) = suites.first().and_then(|s| api_options(s)).cloned() {
+fn set_option(suite: &mut Arc<TestSuite>, f: impl FnOnce(&mut ApiOptions)) {
+    if let Some(mut options) = suite.api().map(|api| api.options.clone()) {
         f(&mut options);
-        test_suite::set_options(suites, id, options);
+        test_suite::set_options(suite, options);
     }
 }
-
-pub(super) fn api_options(suite: &TestSuite) -> Option<&ApiOptions> {
-    match &suite.kind {
-        SuiteKind::Api(api) => Some(&api.options),
-        SuiteKind::Load(_) => None,
-    }
-}
-
-pub(super) fn step(suite: &TestSuite, step_id: Uuid) -> Option<&Step> {
-    match &suite.kind {
-        SuiteKind::Api(api) => api.steps.iter().find(|s| s.id == step_id),
-        SuiteKind::Load(_) => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use domain::test_suite::{ApiSuite, ExtractSource, RequestRef};
+    use domain::test_suite::{ApiSuite, ExtractSource, RequestRef, Step, SuiteKind};
 
     use super::*;
 
@@ -187,17 +175,15 @@ mod tests {
         });
         let mut changed = stored.clone();
         changed.collection_id = Some(Uuid::new_v4());
-        let SuiteKind::Api(api) = &mut changed.kind else {
-            unreachable!()
-        };
+        let api = changed.api_mut().unwrap();
         api.options.data_file = Some("users.csv".into());
 
         let merged = typed.apply(Arc::new(changed.clone()));
-        let step = step(&merged, step_id).unwrap();
+        let step = merged.api().unwrap().step(step_id).unwrap();
         assert_eq!(merged.name, "Checkout");
         assert_eq!(merged.collection_id, changed.collection_id);
         assert_eq!(
-            api_options(&merged),
+            merged.api().map(|api| &api.options),
             Some(&ApiOptions {
                 repeat: 3,
                 delay_ms: 250,
@@ -234,9 +220,7 @@ mod tests {
             extraction: Extraction::new("code", ExtractSource::Status),
         });
         let mut reloaded = stored.clone();
-        let SuiteKind::Api(api) = &mut reloaded.kind else {
-            unreachable!()
-        };
+        let api = reloaded.api_mut().unwrap();
         api.steps[0].checks = vec![Check::TimeBelow { ms: 5 }];
         api.steps[0].extract.clear();
 

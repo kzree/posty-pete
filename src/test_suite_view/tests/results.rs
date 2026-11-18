@@ -76,9 +76,7 @@ fn run_step_selects_the_step_and_shows_its_result(cx: &mut TestAppContext) {
 fn steps_dont_run_alone_during_a_run_or_twice(cx: &mut TestAppContext) {
     let f = fixture();
     let suite = api_suite(None, vec![Step::new(f.health)]);
-    let SuiteKind::Api(api) = &suite.kind else {
-        unreachable!()
-    };
+    let api = suite.api().unwrap();
     let step = api.steps[0].clone();
     let (view, _, cx) = open(&f, &suite, cx);
     let seen = record_run_steps(&view, cx);
@@ -107,9 +105,7 @@ fn steps_dont_run_alone_during_a_run_or_twice(cx: &mut TestAppContext) {
 fn a_step_run_alone_shows_over_the_runs_result(cx: &mut TestAppContext) {
     let f = fixture();
     let suite = api_suite(None, vec![Step::new(f.health)]);
-    let SuiteKind::Api(api) = &suite.kind else {
-        unreachable!()
-    };
+    let api = suite.api().unwrap();
     let step = api.steps[0].clone();
     let (view, _, cx) = open(&f, &suite, cx);
     view.update_in(cx, |view, window, cx| {
@@ -169,8 +165,6 @@ fn running_the_suite_shows_results(cx: &mut TestAppContext) {
 }
 
 fn suite_steps(suite: &TestSuite) -> &[Step] {
-    let SuiteKind::Api(api) = &suite.kind else {
-        unreachable!()
-    };
+    let api = suite.api().unwrap();
     &api.steps
 }

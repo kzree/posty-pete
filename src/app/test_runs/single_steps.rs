@@ -1,6 +1,6 @@
 use std::{collections::HashMap, sync::Arc};
 
-use domain::test_suite::{RunHandle, RunSummary, StepResult, SuiteKind, spawn_single_step};
+use domain::test_suite::{RunHandle, RunSummary, StepResult, spawn_single_step};
 use gpui::{Context, Task, Window};
 use uuid::Uuid;
 
@@ -77,7 +77,7 @@ impl Workspace {
         }
         self.flush_pending_edits(cx);
         let suites = self.test_suites.read(cx);
-        let Some(SuiteKind::Api(suite)) = suites.get(suite_id).map(|s| &s.kind) else {
+        let Some(suite) = suites.get(suite_id).and_then(|s| s.api()) else {
             return;
         };
         let Some((index, step)) = suite

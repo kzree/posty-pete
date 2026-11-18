@@ -10,9 +10,7 @@ use super::*;
 use crate::test_suite_view::options::{OptionField, PreviewState};
 
 fn options(suite: &TestSuite) -> &ApiOptions {
-    let SuiteKind::Api(api) = &suite.kind else {
-        unreachable!()
-    };
+    let api = suite.api().unwrap();
     &api.options
 }
 
@@ -76,9 +74,7 @@ fn a_reload_while_typing_keeps_the_typed_option(cx: &mut TestAppContext) {
     type_into(&repeat, "5", cx);
 
     let mut stored = suite.clone();
-    let SuiteKind::Api(api) = &mut stored.kind else {
-        unreachable!()
-    };
+    let api = stored.api_mut().unwrap();
     api.options.delay_ms = 100;
     api.options.data_file = Some("missing.csv".into());
     let shown = shown(&f, &stored, None);
@@ -166,9 +162,7 @@ fn generated_steps_follow_tree_order_and_check_for_2xx(cx: &mut TestAppContext) 
     });
     assert_eq!(events.borrow().len(), 2);
     let last = last_emitted(&events);
-    let SuiteKind::Api(api) = &last.kind else {
-        unreachable!()
-    };
+    let api = last.api().unwrap();
     let requests: Vec<_> = api.steps.iter().map(|s| s.request).collect();
     assert_eq!(requests, [f.ping, f.get_user, f.get_user, f.health]);
     let two_xx = [Check::StatusClass {

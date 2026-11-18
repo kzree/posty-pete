@@ -24,7 +24,6 @@ use crate::{
             check_problem, json_type_name, status_class_name, variable_problem,
         },
         step_result::DetailsTab,
-        typed::step,
     },
     ui::context_menu::update_item,
 };
@@ -45,7 +44,7 @@ impl TestSuiteView {
             .min_h_0()
             .border_l_1()
             .border_color(cx.theme().border);
-        let selected = self.selected_step.and_then(|id| step(suite, id)).zip(
+        let selected = self.selected_step.and_then(|id| suite.api()?.step(id)).zip(
             self.details
                 .as_ref()
                 .filter(|d| Some(d.step_id) == self.selected_step),

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use domain::{
     collection::Collection,
     request::HttpMethod,
-    test_suite::{self, ReferenceProblem, RequestRef, SuiteKind, TestSuite},
+    test_suite::{self, ReferenceProblem, RequestRef, TestSuite},
 };
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
@@ -46,7 +46,7 @@ pub(super) struct StepRow {
 
 /// The suite's steps as rows, in order; empty for a load test.
 pub(super) fn step_rows(suite: &TestSuite, collections: &[Arc<Collection>]) -> Vec<StepRow> {
-    let SuiteKind::Api(api) = &suite.kind else {
+    let Some(api) = suite.api() else {
         return Vec::new();
     };
     let broken = test_suite::references(suite, collections);
@@ -92,8 +92,8 @@ impl TestSuiteView {
     /// Adds a step and selects it.
     pub fn add_step(&mut self, request: RequestRef, cx: &mut Context<Self>) {
         let mut added = None;
-        self.commit(cx, |suites, id| {
-            added = test_suite::add_step(suites, id, request);
+        self.commit(cx, |suite| {
+            added = test_suite::add_step(suite, request);
             added.is_some()
         });
         if added.is_some() {
@@ -102,20 +102,16 @@ impl TestSuiteView {
     }
 
     pub fn remove_step(&mut self, step_id: Uuid, cx: &mut Context<Self>) {
-        self.commit(cx, |suites, id| {
-            test_suite::remove_step(suites, id, step_id)
-        });
+        self.commit(cx, |suite| test_suite::remove_step(suite, step_id));
     }
 
     pub fn move_step(&mut self, step_id: Uuid, to: usize, cx: &mut Context<Self>) {
-        self.commit(cx, |suites, id| {
-            test_suite::move_step(suites, id, step_id, to)
-        });
+        self.commit(cx, |suite| test_suite::move_step(suite, step_id, to));
     }
 
     pub fn set_step_enabled(&mut self, step_id: Uuid, enabled: bool, cx: &mut Context<Self>) {
-        self.commit(cx, |suites, id| {
-            test_suite::set_step_enabled(suites, id, step_id, enabled)
+        self.commit(cx, |suite| {
+            test_suite::set_step_enabled(suite, step_id, enabled)
         });
     }
 
@@ -126,20 +122,18 @@ impl TestSuiteView {
                 .map(|(_, saved)| saved.name.clone())
         });
         let name = step_name(name, request_name.as_deref());
-        self.commit(cx, |suites, id| {
-            test_suite::rename_step(suites, id, step_id, name)
-        });
+        self.commit(cx, |suite| test_suite::rename_step(suite, step_id, name));
     }
 
     pub fn duplicate_step(&mut self, step_id: Uuid, cx: &mut Context<Self>) {
-        self.commit(cx, |suites, id| {
-            test_suite::duplicate_step(suites, id, step_id).is_some()
+        self.commit(cx, |suite| {
+            test_suite::duplicate_step(suite, step_id).is_some()
         });
     }
 
     pub fn set_step_request(&mut self, step_id: Uuid, request: RequestRef, cx: &mut Context<Self>) {
-        self.commit(cx, |suites, id| {
-            test_suite::set_step_request(suites, id, step_id, request)
+        self.commit(cx, |suite| {
+            test_suite::set_step_request(suite, step_id, request)
         });
     }
 

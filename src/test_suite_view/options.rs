@@ -8,10 +8,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 
-use super::{
-    TestSuiteView,
-    typed::{TypedEdit, api_options},
-};
+use super::{TestSuiteView, typed::TypedEdit};
 
 mod render;
 
@@ -123,13 +120,17 @@ impl TestSuiteView {
     pub fn set_data_file(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
         self.picker_error = None;
         self.data_preview = None;
-        let Some(options) = self.draft.as_deref().and_then(api_options).cloned() else {
+        let Some(options) = self
+            .draft
+            .as_deref()
+            .and_then(|suite| suite.api())
+            .map(|api| api.options.clone())
+        else {
             return;
         };
-        self.commit(cx, |suites, id| {
+        self.commit(cx, |suite| {
             test_suite::set_options(
-                suites,
-                id,
+                suite,
                 ApiOptions {
                     data_file: path,
                     ..options
@@ -175,8 +176,7 @@ impl TestSuiteView {
         let wanted = self
             .draft
             .as_deref()
-            .and_then(api_options)
-            .and_then(|options| options.data_file.clone());
+            .and_then(|suite| suite.api()?.options.data_file.clone());
         let Some(path) = wanted else {
             self.data_preview = None;
             return;
@@ -229,7 +229,12 @@ impl TestSuiteView {
     /// with text that isn't one.
     pub(super) fn finish_options(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.emit_pending(cx);
-        let Some(options) = self.draft.as_deref().and_then(api_options).cloned() else {
+        let Some(options) = self
+            .draft
+            .as_deref()
+            .and_then(|suite| suite.api())
+            .map(|api| api.options.clone())
+        else {
             return;
         };
         for field in OptionField::ALL {
@@ -253,7 +258,12 @@ impl TestSuiteView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(options) = self.draft.as_deref().and_then(api_options).cloned() else {
+        let Some(options) = self
+            .draft
+            .as_deref()
+            .and_then(|suite| suite.api())
+            .map(|api| api.options.clone())
+        else {
             return;
         };
         for field in OptionField::ALL {

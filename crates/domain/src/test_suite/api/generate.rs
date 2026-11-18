@@ -4,10 +4,7 @@ use std::sync::Arc;
 
 use uuid::Uuid;
 
-use crate::test_suite::{
-    Check, RequestRef, Step, TestSuite,
-    edit::{modify_steps, steps},
-};
+use crate::test_suite::{Check, RequestRef, Step, TestSuite, edit::modify_steps};
 use crate::{
     collection::{Collection, Item},
     response::StatusClass,
@@ -51,11 +48,15 @@ fn collect(items: &[Item], collection_id: Uuid, steps: &mut Vec<Step>) {
 /// copying) nothing, if `new` is empty or there's no such API suite.
 pub fn add_steps(suites: &mut [Arc<TestSuite>], suite_id: Uuid, new: Vec<Step>) -> bool {
     !new.is_empty()
-        && steps(suites, suite_id).is_some()
-        && modify_steps(suites, suite_id, |steps| {
-            steps.extend(new);
-            true
-        })
+        && suites
+            .iter_mut()
+            .find(|suite| suite.id == suite_id)
+            .is_some_and(|suite| {
+                modify_steps(suite, |steps| {
+                    steps.extend(new);
+                    true
+                })
+            })
 }
 
 #[cfg(test)]
@@ -151,7 +152,10 @@ mod tests {
 
         assert!(add_steps(&mut suites, api, generated[..1].to_vec()));
         assert!(add_steps(&mut suites, api, generated[1..].to_vec()));
-        assert_eq!(request_ids(steps(&suites, api).unwrap()), t.all);
+        assert_eq!(
+            request_ids(&find(&suites, api).unwrap().api().unwrap().steps),
+            t.all
+        );
 
         let before = suites.clone();
         assert!(!add_steps(&mut suites, api, Vec::new()));

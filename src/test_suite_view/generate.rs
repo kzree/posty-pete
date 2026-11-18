@@ -63,7 +63,10 @@ impl TestSuiteView {
             folder_id,
         };
         let steps = steps_from(&self.collections, location);
-        self.commit(cx, |suites, id| test_suite::add_steps(suites, id, steps));
+        self.commit(cx, |suite| {
+            let id = suite.id;
+            test_suite::add_steps(std::slice::from_mut(suite), id, steps)
+        });
     }
 
     /// The collections whose requests the suite can use.

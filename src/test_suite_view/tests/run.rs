@@ -93,9 +93,7 @@ fn suites_without_steps_and_load_tests_dont_run(cx: &mut TestAppContext) {
 fn steps_show_the_progress_of_the_shown_iteration(cx: &mut TestAppContext) {
     let f = fixture();
     let suite = api_suite(None, vec![Step::new(f.health), Step::new(f.ping)]);
-    let SuiteKind::Api(api) = &suite.kind else {
-        unreachable!()
-    };
+    let api = suite.api().unwrap();
     let (first, second) = (api.steps[0].clone(), api.steps[1].clone());
     let (view, _, cx) = open(&f, &suite, cx);
     let seen = record(&view, cx);

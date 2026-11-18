@@ -1,8 +1,6 @@
 use std::sync::Arc;
 
-use domain::test_suite::{
-    RunPhase, RunProgress, StepProgress, StepState, SuiteKind, Tally, duration_text,
-};
+use domain::test_suite::{RunPhase, RunProgress, StepProgress, StepState, Tally, duration_text};
 use gpui::{
     AnyElement, App, Context, Div, Hsla, InteractiveElement, IntoElement, ParentElement, Role,
     SharedString, Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _,
@@ -73,15 +71,15 @@ impl TestSuiteView {
 
     /// Whether the suite shown is an API suite with steps to run.
     pub fn can_run(&self) -> bool {
-        matches!(
-            self.draft.as_deref().map(|suite| &suite.kind),
-            Some(SuiteKind::Api(api)) if !api.steps.is_empty()
-        )
+        self.draft
+            .as_deref()
+            .and_then(|suite| suite.api())
+            .is_some_and(|api| !api.steps.is_empty())
     }
 
     pub(super) fn run_button(&self) -> RunButton {
-        match self.draft.as_deref().map(|suite| &suite.kind) {
-            Some(SuiteKind::Load(_)) => {
+        match self.draft.as_deref() {
+            Some(suite) if suite.load().is_some() => {
                 RunButton::Disabled("Running load tests comes in a later version")
             }
             _ if self.is_running() => RunButton::Stop,

@@ -176,6 +176,34 @@ impl TestSuite {
         self.kind.suite_type()
     }
 
+    pub fn api(&self) -> Option<&ApiSuite> {
+        match &self.kind {
+            SuiteKind::Api(api) => Some(api),
+            SuiteKind::Load(_) => None,
+        }
+    }
+
+    pub fn api_mut(&mut self) -> Option<&mut ApiSuite> {
+        match &mut self.kind {
+            SuiteKind::Api(api) => Some(api),
+            SuiteKind::Load(_) => None,
+        }
+    }
+
+    pub fn load(&self) -> Option<&LoadTest> {
+        match &self.kind {
+            SuiteKind::Load(load) => Some(load),
+            SuiteKind::Api(_) => None,
+        }
+    }
+
+    pub fn load_mut(&mut self) -> Option<&mut LoadTest> {
+        match &mut self.kind {
+            SuiteKind::Load(load) => Some(load),
+            SuiteKind::Api(_) => None,
+        }
+    }
+
     /// Every step's or endpoint's id and request, in order.
     pub fn requests(&self) -> Vec<(Uuid, RequestRef)> {
         match &self.kind {
@@ -207,6 +235,12 @@ impl SuiteType {
             Self::Api => NEW_API_SUITE_NAME,
             Self::Load => NEW_LOAD_TEST_NAME,
         }
+    }
+}
+
+impl ApiSuite {
+    pub fn step(&self, id: Uuid) -> Option<&Step> {
+        self.steps.iter().find(|step| step.id == id)
     }
 }
 
@@ -386,9 +420,7 @@ mod tests {
     fn serialized_shape() {
         let reference = request_ref();
         let mut suite = TestSuite::new("Load", None, SuiteKind::new(SuiteType::Load));
-        let SuiteKind::Load(load) = &mut suite.kind else {
-            unreachable!()
-        };
+        let load = suite.load_mut().unwrap();
         load.endpoints.push(LoadEndpoint::new(reference));
         let endpoint_id = load.endpoints[0].id;
         assert_eq!(

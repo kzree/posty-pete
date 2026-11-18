@@ -199,9 +199,7 @@ fn open<'a>(
 }
 
 fn steps(suite: &TestSuite) -> Vec<(RequestRef, Option<String>, bool)> {
-    let SuiteKind::Api(api) = &suite.kind else {
-        unreachable!()
-    };
+    let api = suite.api().unwrap();
     api.steps
         .iter()
         .map(|step| (step.request, step.name.clone(), step.enabled))
@@ -225,9 +223,7 @@ fn step_edits_are_emitted_right_away(cx: &mut TestAppContext) {
         [(f.health, None, true), (f.get_user, None, true)]
     );
 
-    let SuiteKind::Api(api) = &added.kind else {
-        unreachable!()
-    };
+    let api = added.api().unwrap();
     let (first, second) = (api.steps[0].id, api.steps[1].id);
     view.update(cx, |view, cx| {
         view.move_step(second, 0, cx);
@@ -355,9 +351,7 @@ fn a_reload_while_typing_keeps_only_the_typed_name(cx: &mut TestAppContext) {
 }
 
 fn first_step(suite: &TestSuite) -> &Step {
-    let SuiteKind::Api(api) = &suite.kind else {
-        unreachable!()
-    };
+    let api = suite.api().unwrap();
     &api.steps[0]
 }
 
@@ -516,9 +510,7 @@ fn a_reload_while_typing_keeps_typed_check_and_extraction_fields(cx: &mut TestAp
             },
         ],
     );
-    let SuiteKind::Api(api) = &mut suite.kind else {
-        unreachable!()
-    };
+    let api = suite.api_mut().unwrap();
     api.steps[0].extract = vec![Extraction::new("id", ExtractSource::Status)];
     let (view, events, cx) = open(&f, &suite, cx);
     view.update_in(cx, |view, window, cx| {
@@ -534,9 +526,7 @@ fn a_reload_while_typing_keeps_typed_check_and_extraction_fields(cx: &mut TestAp
         collection_id: None,
         ..suite.clone()
     };
-    let SuiteKind::Api(api) = &mut stored.kind else {
-        unreachable!()
-    };
+    let api = stored.api_mut().unwrap();
     api.steps[0].checks[0] = Check::TimeBelow { ms: 900 };
     api.steps[0]
         .checks
