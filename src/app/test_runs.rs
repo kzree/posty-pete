@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::{Workspace, show_error};
 use crate::{
-    collections::LoadState,
+    load_state::LoadState,
     test_runs::{RunState, TestRunsEvent},
     test_suite_view::SuiteTab,
 };
@@ -128,7 +128,7 @@ impl Workspace {
 
     pub(super) fn stop_shown_suite(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = self.current_test_suite() {
-            self.test_runs.update(cx, |runs, _| runs.stop(id));
+            self.test_runs.update(cx, |runs, cx| runs.stop(id, cx));
         }
     }
 
@@ -152,7 +152,9 @@ impl Workspace {
             .and_then(RunState::api)
             .cloned();
         let step_runs = id.map(|id| runs.step_runs(id)).unwrap_or_default();
+        let stopping = id.is_some_and(|id| runs.is_stopping(id));
         self.test_suite_view.update(cx, |view, cx| {
+            view.set_stopping(stopping, cx);
             view.set_run(progress, cx);
             view.set_step_runs(step_runs, cx);
         });

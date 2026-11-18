@@ -14,7 +14,7 @@ use domain::{
     test_suite::{self, Step, SuiteType, TestSuite},
 };
 
-use crate::{collections::LoadState, save_queue};
+use crate::{load_state::LoadState, save_queue};
 
 pub enum TestSuitesEvent {
     Changed,

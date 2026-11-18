@@ -22,6 +22,8 @@ use super::{
 pub(super) enum RunButton {
     Run,
     Stop,
+    /// Stop was pressed and the run hasn't ended yet.
+    Stopping,
     /// With the reason it's disabled.
     Disabled(&'static str),
 }
@@ -38,15 +40,25 @@ impl TestSuiteView {
     }
 
     pub fn stop(&mut self, cx: &mut Context<Self>) {
-        if self.is_running() {
+        if self.run_button() == RunButton::Stop {
             cx.emit(TestSuiteViewEvent::Stop);
+        }
+    }
+
+    /// Whether the shown suite's run was asked to stop; it shows until the
+    /// run ends.
+    pub fn set_stopping(&mut self, stopping: bool, cx: &mut Context<Self>) {
+        if self.stopping != stopping {
+            self.stopping = stopping;
+            cx.notify();
         }
     }
 
     pub(super) fn run_button(&self) -> RunButton {
         match &self.body {
-            SuiteBody::Load(_) => RunButton::Disabled(LoadPage::RUN_DISABLED),
+            _ if self.is_running() && self.stopping => RunButton::Stopping,
             _ if self.is_running() => RunButton::Stop,
+            SuiteBody::Load(_) => RunButton::Disabled(LoadPage::RUN_DISABLED),
             _ if !self.can_run() => RunButton::Disabled("Add a step to run the suite"),
             _ => RunButton::Run,
         }
@@ -60,6 +72,11 @@ impl TestSuiteView {
                 .icon(IconName::Square)
                 .label("Stop")
                 .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
+            RunButton::Stopping => button
+                .outline()
+                .icon(IconName::Square)
+                .label("Stopping…")
+                .loading(true),
             RunButton::Run => button
                 .primary()
                 .icon(IconName::Play)

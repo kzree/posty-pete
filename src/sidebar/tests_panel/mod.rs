@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 use super::{panel_header, placeholder};
 use crate::{
-    collections::LoadState,
+    load_state::LoadState,
     ui::{context_menu::update_item, suite_icon::suite_icon},
 };
 use delegate::TestsDelegate;

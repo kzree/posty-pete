@@ -103,6 +103,13 @@ impl TestRuns {
         self.state(suite_id).is_some_and(RunState::is_running)
     }
 
+    /// Whether the suite's run was asked to stop and hasn't ended yet.
+    pub fn is_stopping(&self, suite_id: Uuid) -> bool {
+        self.runs
+            .get(&suite_id)
+            .is_some_and(|run| run.state.is_running() && run.handle.is_none())
+    }
+
     pub fn is_step_running(&self, suite_id: Uuid, step_id: Uuid) -> bool {
         self.single_steps.is_running(suite_id, step_id)
     }
@@ -204,13 +211,14 @@ impl TestRuns {
     }
 
     /// Stops the suite's run; its last update ends it.
-    pub fn stop(&mut self, suite_id: Uuid) {
+    pub fn stop(&mut self, suite_id: Uuid, cx: &mut Context<Self>) {
         if let Some(handle) = self
             .runs
             .get_mut(&suite_id)
             .and_then(|run| run.handle.take())
         {
             handle.cancel();
+            cx.emit(TestRunsEvent::Changed(suite_id));
         }
     }
 

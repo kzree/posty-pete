@@ -15,14 +15,7 @@ use domain::{
     },
 };
 
-use crate::save_queue;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LoadState {
-    Loading,
-    Loaded,
-    Failed,
-}
+use crate::{load_state::LoadState, save_queue};
 
 pub enum CollectionsEvent {
     Changed,

@@ -240,3 +240,31 @@ fn runs_gone_from_history_close_or_read_as_missing(cx: &mut TestAppContext) {
         assert!(matches!(view.runs.listing, Listing::Failed));
     });
 }
+
+#[gpui::test]
+fn a_failed_runs_list_retries(cx: &mut TestAppContext) {
+    let f = fixture();
+    let suite = api_suite(None, vec![Step::new(f.health)]);
+    let (view, _, cx) = open(&f, &suite, cx);
+    let seen = record_loads(&view, cx);
+    let fail = |cx: &mut VisualTestContext| {
+        view.update(cx, |view, cx| {
+            view.set_runs(suite.id, Err(anyhow::anyhow!("disk")), cx)
+        });
+        assert!(view.read_with(cx, |view, _| matches!(view.runs.listing, Listing::Failed)));
+    };
+
+    view.update(cx, |view, cx| view.show_tab(SuiteTab::Runs, cx));
+    fail(cx);
+    view.update(cx, |view, cx| view.retry_runs(cx));
+    assert_eq!(*seen.borrow(), [Seen::LoadRuns, Seen::LoadRuns]);
+
+    fail(cx);
+    view.update(cx, |view, cx| view.show_tab(SuiteTab::Steps, cx));
+    view.update(cx, |view, cx| view.show_tab(SuiteTab::Runs, cx));
+    assert_eq!(
+        *seen.borrow(),
+        [Seen::LoadRuns, Seen::LoadRuns, Seen::LoadRuns]
+    );
+    assert!(view.read_with(cx, |view, _| matches!(view.runs.listing, Listing::Loading)));
+}

@@ -10,7 +10,7 @@ use super::{
     EditorContent, Workspace,
     navigation::{Direction, NavHistory},
 };
-use crate::{collections::LoadState, window_title_bar::WindowTitle};
+use crate::{load_state::LoadState, window_title_bar::WindowTitle};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AppRoute {

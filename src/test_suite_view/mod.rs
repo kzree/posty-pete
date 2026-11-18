@@ -98,6 +98,8 @@ pub struct TestSuiteView {
     name: Entity<InputState>,
     /// The tab shown, and the suite's saved runs.
     runs: Runs,
+    /// Set by [`TestSuiteView::set_stopping`].
+    stopping: bool,
     /// What the suite's type shows below the header.
     body: SuiteBody,
     _subscriptions: Vec<Subscription>,
@@ -155,6 +157,7 @@ impl TestSuiteView {
             environment_choices: HashMap::new(),
             name,
             runs: Runs::default(),
+            stopping: false,
             body,
             _subscriptions: vec![name_sub],
         }
@@ -191,6 +194,7 @@ impl TestSuiteView {
         let rebuilt = self.sync_body(suite_type, same, window, cx);
         if !same {
             self.runs.reset();
+            self.stopping = false;
         }
         self.request_runs(cx);
         self.sync_details(window, cx);

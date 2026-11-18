@@ -157,6 +157,12 @@ fn steps_show_the_progress_of_the_shown_iteration(cx: &mut TestAppContext) {
     );
 
     view.update(cx, |view, cx| view.stop(cx));
+    view.update(cx, |view, cx| view.set_stopping(true, cx));
+    assert_eq!(
+        view.read_with(cx, |view, _| view.run_button()),
+        RunButton::Stopping
+    );
+    view.update(cx, |view, cx| view.stop(cx));
     feed(
         RunEvent::Cancelled(RunSummary::default()),
         &mut progress,

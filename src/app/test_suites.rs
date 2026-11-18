@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use super::{Workspace, routes::AppRoute, show_error};
 use crate::{
-    collections::LoadState,
+    load_state::LoadState,
     sidebar::tests_panel::TestsPanelEvent,
     test_suite_view::{Shown, ShownSuite, TestSuiteViewEvent},
     test_suites::TestSuitesEvent,

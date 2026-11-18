@@ -2,7 +2,7 @@ use domain::recents::{Existing, Recent, Recents};
 use gpui::Context;
 
 use super::Workspace;
-use crate::collections::LoadState;
+use crate::load_state::LoadState;
 
 impl Workspace {
     /// Makes `recent` the newest of what the palette lists as recent.

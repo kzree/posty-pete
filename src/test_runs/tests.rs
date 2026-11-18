@@ -100,13 +100,21 @@ fn stopping_cancels_the_run_until_its_last_update(cx: &mut TestAppContext) {
     let (runs, seen) = open(cx);
     let (id, step, sender, mut cancelled) = start(&runs, cx);
 
-    runs.update(cx, |runs, _| runs.stop(id));
+    assert!(!runs.read_with(cx, |runs, _| runs.is_stopping(id)));
+    runs.update(cx, |runs, cx| runs.stop(id, cx));
     assert_eq!(cancelled.try_recv(), Err(Canceled));
-    assert!(runs.read_with(cx, |runs, _| runs.is_running(id)));
+    assert_eq!(seen.borrow().last(), Some(&Seen::Changed(id)));
+    runs.read_with(cx, |runs, _| {
+        assert!(runs.is_running(id));
+        assert!(runs.is_stopping(id));
+    });
 
     send_run(&sender, &step, RunEvent::Cancelled(run_summary(1, 0, 0)));
     cx.run_until_parked();
-    assert!(!runs.read_with(cx, |runs, _| runs.is_running(id)));
+    runs.read_with(cx, |runs, _| {
+        assert!(!runs.is_running(id));
+        assert!(!runs.is_stopping(id));
+    });
     assert_eq!(
         seen.borrow().last(),
         Some(&Seen::Ended(id, Some(RunOutcome::Cancelled)))

@@ -50,7 +50,17 @@ impl TestSuiteView {
         let muted = cx.theme().muted_foreground;
         let content = match &self.runs.listing {
             Listing::NotLoaded | Listing::Loading => message("Loading runs…", cx),
-            Listing::Failed => message("Couldn't load the runs.", cx),
+            Listing::Failed => h_flex()
+                .gap_2()
+                .child(message("Couldn't load the runs.", cx))
+                .child(
+                    Button::new("test-suite-retry-runs")
+                        .outline()
+                        .small()
+                        .label("Retry")
+                        .on_click(cx.listener(|this, _, _, cx| this.retry_runs(cx))),
+                )
+                .into_any_element(),
             Listing::Loaded(runs) if runs.is_empty() => {
                 message("No runs yet. Finished runs of this suite show up here.", cx)
             }

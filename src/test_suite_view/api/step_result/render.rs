@@ -1,4 +1,6 @@
-use domain::test_suite::{ResponsePreview, StepProgress, StepResult, StepState};
+use domain::test_suite::{
+    PREVIEW_BODY_BYTES, ResponsePreview, StepProgress, StepResult, StepState,
+};
 use gpui::{
     AnyElement, App, Context, Div, InteractiveElement, IntoElement, ParentElement, Role,
     SharedString, Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _,
@@ -24,6 +26,10 @@ use crate::{
 };
 
 const HISTORY_RESPONSE_NOTE: &str = "Response bodies and headers aren't kept in run history.";
+
+fn truncated_note() -> String {
+    format!("Showing the first {} KB", PREVIEW_BODY_BYTES / 1024)
+}
 
 impl TestSuiteView {
     /// The step's name, its "Run step" button and the Setup / Result tabs;
@@ -215,12 +221,7 @@ impl TestSuiteView {
                     .child("Body")
                     .child(headers_label)
                     .when(response.truncated, |this| {
-                        this.suffix(
-                            div()
-                                .text_xs()
-                                .text_color(muted)
-                                .child("Showing the first 64 KB"),
-                        )
+                        this.suffix(div().text_xs().text_color(muted).child(truncated_note()))
                     }),
             )
             .child(content)
@@ -447,4 +448,14 @@ fn value_line(label: &'static str, value: String, color: gpui::Hsla, cx: &App) -
                 .child(label),
         )
         .child(div().flex_1().min_w_0().text_color(color).child(value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_truncated_note_names_the_preview_size() {
+        assert_eq!(truncated_note(), "Showing the first 64 KB");
+    }
 }

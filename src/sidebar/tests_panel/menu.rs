@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::{TestsPanel, TestsPanelEvent, delegate::TestsDelegate, groups::Row};
 use crate::{
-    collections::LoadState,
+    load_state::LoadState,
     ui::{
         confirm_dialog::open_confirm_dialog,
         context_menu::{clear_right_click_on_dismiss, emit_item, update_item},

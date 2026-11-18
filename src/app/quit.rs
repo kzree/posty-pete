@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use futures::future;
+use futures::{FutureExt as _, future};
 use gpui::{App, Context, FutureExt as _, Window};
 use uuid::Uuid;
 
@@ -25,14 +25,22 @@ enum Close {
     App,
 }
 
+/// The collections, shared environments and test suites whose last save failed.
+pub(super) struct FailedSaves {
+    collections: Vec<Uuid>,
+    environments: Vec<Uuid>,
+    suites: Vec<Uuid>,
+}
+
+impl FailedSaves {
+    fn is_empty(&self) -> bool {
+        self.collections.is_empty() && self.environments.is_empty() && self.suites.is_empty()
+    }
+}
+
 /// What closing found not saved.
 enum Unsaved {
-    /// The collections, shared environments and test suites whose last save failed.
-    Failed {
-        collections: Vec<Uuid>,
-        environments: Vec<Uuid>,
-        suites: Vec<Uuid>,
-    },
+    Failed(FailedSaves),
     TimedOut,
 }
 
@@ -129,27 +137,14 @@ impl Workspace {
     /// asks first.
     fn close(&mut self, close: Close, window: &mut Window, cx: &mut Context<Self>) {
         self.closing = true;
-        self.flush_pending_edits(cx);
-        let saved = future::join3(
-            self.collections.read(cx).flushed(),
-            self.shared_environments.read(cx).flushed(),
-            self.test_suites.read(cx).flushed(),
-        );
+        let saved = self.all_flushed(cx);
         cx.spawn_in(window, async move |this, cx| {
             let unsaved = match saved
                 .with_timeout(SAVE_TIMEOUT, cx.background_executor())
                 .await
             {
-                Ok((collections, environments, suites))
-                    if collections.is_empty() && environments.is_empty() && suites.is_empty() =>
-                {
-                    None
-                }
-                Ok((collections, environments, suites)) => Some(Unsaved::Failed {
-                    collections,
-                    environments,
-                    suites,
-                }),
+                Ok(failed) if failed.is_empty() => None,
+                Ok(failed) => Some(Unsaved::Failed(failed)),
                 Err(_) => Some(Unsaved::TimedOut),
             };
             this.update_in(cx, |this, window, cx| match unsaved {
@@ -159,6 +154,25 @@ impl Workspace {
             .ok();
         })
         .detach();
+    }
+
+    /// Saves the pending edits; resolves once the queued collection, shared
+    /// environment and test suite saves are done.
+    pub(super) fn all_flushed(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> impl Future<Output = FailedSaves> + use<> {
+        self.flush_pending_edits(cx);
+        future::join3(
+            self.collections.read(cx).flushed(),
+            self.shared_environments.read(cx).flushed(),
+            self.test_suites.read(cx).flushed(),
+        )
+        .map(|(collections, environments, suites)| FailedSaves {
+            collections,
+            environments,
+            suites,
+        })
     }
 
     fn finish_close(&mut self, close: Close, window: &mut Window, cx: &mut Context<Self>) {
@@ -188,13 +202,9 @@ impl Workspace {
             Close::App => "Quit anyway",
         };
         let dialog = match &unsaved {
-            Unsaved::Failed {
-                collections,
-                environments,
-                suites,
-            } => {
+            Unsaved::Failed(failed) => {
                 tracing::warn!("closing found failed saves");
-                let items = self.unsaved_items(collections, environments, suites, cx);
+                let items = self.unsaved_items(failed, cx);
                 RetryDialog {
                     title: "Couldn't save your changes".into(),
                     description: unsaved_description(&items, verb).into(),
@@ -237,41 +247,30 @@ impl Workspace {
 
     /// Saves the failed collections, shared environments and test suites again, as they are now.
     fn retry_saves(&mut self, unsaved: &Unsaved, cx: &mut Context<Self>) {
-        let Unsaved::Failed {
-            collections,
-            environments,
-            suites,
-        } = unsaved
-        else {
+        let Unsaved::Failed(failed) = unsaved else {
             return;
         };
         self.collections
-            .update(cx, |store, cx| store.retry(collections, cx));
+            .update(cx, |store, cx| store.retry(&failed.collections, cx));
         self.shared_environments
-            .update(cx, |store, cx| store.retry(environments, cx));
+            .update(cx, |store, cx| store.retry(&failed.environments, cx));
         self.test_suites
-            .update(cx, |store, cx| store.retry(suites, cx));
+            .update(cx, |store, cx| store.retry(&failed.suites, cx));
     }
 
-    fn unsaved_items(
-        &self,
-        collections: &[Uuid],
-        environments: &[Uuid],
-        suites: &[Uuid],
-        cx: &App,
-    ) -> Vec<String> {
+    fn unsaved_items(&self, failed: &FailedSaves, cx: &App) -> Vec<String> {
         let stored = self.collections.read(cx);
         let shared = self.shared_environments.read(cx);
         let test_suites = self.test_suites.read(cx);
-        let collections = collections.iter().map(|&id| match stored.get(id) {
+        let collections = failed.collections.iter().map(|&id| match stored.get(id) {
             Some(collection) => format!("the collection “{}”", collection.name),
             None => "a deleted collection".to_string(),
         });
-        let environments = environments.iter().map(|&id| match shared.get(id) {
+        let environments = failed.environments.iter().map(|&id| match shared.get(id) {
             Some(environment) => format!("the shared environment “{}”", environment.name),
             None => "a deleted shared environment".to_string(),
         });
-        let suites = suites.iter().map(|&id| match test_suites.get(id) {
+        let suites = failed.suites.iter().map(|&id| match test_suites.get(id) {
             Some(suite) => format!("the test suite “{}”", suite.name),
             None => "a deleted test suite".to_string(),
         });

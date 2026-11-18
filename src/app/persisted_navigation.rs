@@ -18,7 +18,7 @@ use super::{
     EditorContent, Workspace,
     routes::{AppRoute, RouteHistory},
 };
-use crate::{collections::LoadState, settings::AppSettings};
+use crate::{load_state::LoadState, settings::AppSettings};
 
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 

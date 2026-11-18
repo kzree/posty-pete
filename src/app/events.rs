@@ -13,15 +13,10 @@ use uuid::Uuid;
 
 use super::{EditorContent, Workspace, routes::AppRoute, show_error};
 use crate::{
-    collections::{CollectionsEvent, LoadState},
-    command_palette::CommandPaletteEvent,
-    history::HistoryEvent,
-    request_editor::RequestEditorEvent,
-    response_view::ResponseViewEvent,
-    settings_page::SettingsPageEvent,
-    shared_environments::SharedEnvironmentsEvent,
-    sidebar::history_panel::HistoryPanelEvent,
-    ui::environments_editor::EnvironmentsEditorEvent,
+    collections::CollectionsEvent, command_palette::CommandPaletteEvent, history::HistoryEvent,
+    load_state::LoadState, request_editor::RequestEditorEvent, response_view::ResponseViewEvent,
+    settings_page::SettingsPageEvent, shared_environments::SharedEnvironmentsEvent,
+    sidebar::history_panel::HistoryPanelEvent, ui::environments_editor::EnvironmentsEditorEvent,
 };
 
 impl Workspace {

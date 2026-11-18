@@ -99,14 +99,28 @@ impl Runs {
         self.listing = Listing::NotLoaded;
         self.opened = None;
     }
+
+    fn forget_failed_listing(&mut self) {
+        if matches!(self.listing, Listing::Failed) {
+            self.listing = Listing::NotLoaded;
+        }
+    }
 }
 
 impl TestSuiteView {
+    /// Switching to the Runs tab retries a list that failed to load.
     pub fn show_tab(&mut self, tab: SuiteTab, cx: &mut Context<Self>) {
         if self.runs.tab != tab {
             self.runs.tab = tab;
+            self.runs.forget_failed_listing();
             cx.notify();
         }
+        self.request_runs(cx);
+    }
+
+    /// Asks for the runs list again after it failed to load.
+    pub fn retry_runs(&mut self, cx: &mut Context<Self>) {
+        self.runs.forget_failed_listing();
         self.request_runs(cx);
     }
 

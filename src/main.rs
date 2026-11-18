@@ -10,6 +10,7 @@ mod collections;
 mod command_palette;
 mod history;
 mod import_dialog;
+mod load_state;
 mod menus;
 mod request_editor;
 mod response_view;

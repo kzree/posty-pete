@@ -416,12 +416,7 @@ impl Workspace {
         vec![cx.on_app_quit(|this, cx| {
             this.save_navigation_now(cx);
             // Best effort: gpui waits only briefly for quit handlers.
-            this.flush_pending_edits(cx);
-            let saved = futures::future::join3(
-                this.collections.read(cx).flushed(),
-                this.shared_environments.read(cx).flushed(),
-                this.test_suites.read(cx).flushed(),
-            );
+            let saved = this.all_flushed(cx);
             async move {
                 saved.await;
             }

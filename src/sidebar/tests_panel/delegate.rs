@@ -14,7 +14,7 @@ use gpui_component::{
 use uuid::Uuid;
 
 use super::groups::{GroupId, Row, RowKey, group, rows};
-use crate::{collections::LoadState, sidebar::chevron, ui::suite_icon::suite_icon};
+use crate::{load_state::LoadState, sidebar::chevron, ui::suite_icon::suite_icon};
 
 pub(super) struct TestsDelegate {
     suites: Vec<Arc<TestSuite>>,
