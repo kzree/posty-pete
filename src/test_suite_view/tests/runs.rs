@@ -1,8 +1,7 @@
 use chrono::{DateTime, TimeDelta, Utc};
 use domain::test_suite::{
-    RunKind, RunOutcome, StepProgress, StepState, StoredStepState, Tally, TestRunListing,
-    TestRunRecord,
-    test_support::{STEP_ELAPSED, api_run_record, stored_result},
+    RunOutcome, StepProgress, StepState, SuiteType, TestRunListing, TestRunRecord,
+    test_support::{STEP_ELAPSED, api_run_record, stored_result, tally},
 };
 
 use super::*;
@@ -44,15 +43,11 @@ fn listing(id: i64, suite_id: Uuid) -> TestRunListing {
     TestRunListing {
         id,
         suite_id,
-        kind: RunKind::Api,
+        kind: SuiteType::Api,
         started_at: started_at(),
         finished_at: started_at() + TimeDelta::seconds(1),
         outcome: RunOutcome::Failed,
-        tally: Some(Tally {
-            passed: 1,
-            failed: 1,
-            skipped: 0,
-        }),
+        tally: Some(tally(1, 1, 0)),
         duration: None,
     }
 }
@@ -62,8 +57,8 @@ fn run_record(suite: &TestSuite) -> TestRunRecord {
     let api = suite.api().unwrap();
     let (first, second) = (api.steps[0].id, api.steps[1].id);
     let results = vec![
-        stored_result(first, "Health then", StoredStepState::Passed),
-        stored_result(second, "Ping", StoredStepState::Failed),
+        stored_result(first, "Health then", StepState::Passed),
+        stored_result(second, "Ping", StepState::Failed),
     ];
     api_run_record(suite.id, started_at(), vec![first, second], vec![results])
 }

@@ -9,37 +9,14 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    CheckOutcome, CheckResult, ExtractedValue, RunPhase, RunProgress, StepResult, StepState, Tally,
-    api::response_query::cap,
+    CheckOutcome, CheckResult, ExtractedValue, RunPhase, RunProgress, StepResult, StepState,
+    SuiteType, Tally, api::response_query::cap,
 };
 use crate::send_error::SendError;
 
 /// Iterations past this keep only their counts, so a large data file
 /// doesn't make a huge row.
 pub const MAX_STORED_ITERATIONS: usize = 100;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RunKind {
-    Api,
-    Load,
-}
-
-impl RunKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Api => "api",
-            Self::Load => "load",
-        }
-    }
-
-    pub fn parse(text: &str) -> Option<Self> {
-        match text {
-            "api" => Some(Self::Api),
-            "load" => Some(Self::Load),
-            _ => None,
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RunOutcome {
@@ -81,16 +58,17 @@ pub struct TestRunRecord {
     pub summary: RunRecordSummary,
 }
 
-/// Load test summaries come with task 153.
+/// Stored as JSON in the `summary` column, with the kind in its own column.
+/// Every kind keeps a top-level `duration_ms`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RunRecordSummary {
     Api(ApiRunRecord),
 }
 
 impl RunRecordSummary {
-    pub fn kind(&self) -> RunKind {
+    pub fn kind(&self) -> SuiteType {
         match self {
-            Self::Api(_) => RunKind::Api,
+            Self::Api(_) => SuiteType::Api,
         }
     }
 }
@@ -100,7 +78,7 @@ impl RunRecordSummary {
 pub struct TestRunListing {
     pub id: i64,
     pub suite_id: Uuid,
-    pub kind: RunKind,
+    pub kind: SuiteType,
     pub started_at: DateTime<Utc>,
     pub finished_at: DateTime<Utc>,
     pub outcome: RunOutcome,
@@ -125,53 +103,26 @@ pub struct ApiRunRecord {
     pub data_file_error: Option<String>,
 }
 
+/// A step's result without its response: the status is kept, headers and
+/// body aren't.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredStepResult {
     pub index: usize,
     pub step_id: Uuid,
     pub name: String,
-    pub state: StoredStepState,
+    pub state: StepState,
     pub elapsed_ms: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub checks: Vec<StoredCheck>,
+    pub checks: Vec<CheckOutcome>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub extracted: Vec<StoredExtraction>,
+    pub extracted: Vec<ExtractedValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<StoredError>,
-    /// The response status; headers and body aren't kept.
+    pub error: Option<SendError>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<u16>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum StoredStepState {
-    Passed,
-    Failed,
-    Skipped,
-    Error,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StoredCheck {
-    pub label: String,
-    pub passed: bool,
-    pub expected: String,
-    pub actual: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StoredExtraction {
-    pub label: String,
-    pub name: String,
-    pub value: Result<String, String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StoredError {
-    pub message: String,
+    /// E.g. "404 Not Found". Runs saved before it was kept don't have it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hint: Option<String>,
+    pub status_text: Option<String>,
 }
 
 impl TestRunRecord {
@@ -226,35 +177,19 @@ impl StoredStepResult {
             index: result.index,
             step_id: result.step_id,
             name: cap(&result.name),
-            state: result.state.into(),
+            state: result.state,
             elapsed_ms: millis(result.elapsed),
-            checks: result
-                .checks
-                .iter()
-                .map(|check| StoredCheck {
-                    label: cap(&check.label),
-                    passed: check.result.passed,
-                    expected: cap(&check.result.expected),
-                    actual: cap(&check.result.actual),
-                })
-                .collect(),
-            extracted: result
-                .extracted
-                .iter()
-                .map(|value| StoredExtraction {
-                    label: cap(&value.label),
-                    name: cap(&value.name),
-                    value: match &value.value {
-                        Ok(text) => Ok(cap(text)),
-                        Err(problem) => Err(cap(problem)),
-                    },
-                })
-                .collect(),
-            error: result.error.as_ref().map(|error| StoredError {
+            checks: result.checks.iter().map(capped_check).collect(),
+            extracted: result.extracted.iter().map(capped_extraction).collect(),
+            error: result.error.as_ref().map(|error| SendError {
                 message: cap(&error.message),
                 hint: error.hint.as_deref().map(cap),
             }),
             status: result.response.as_ref().map(|response| response.status),
+            status_text: result
+                .response
+                .as_ref()
+                .map(|response| cap(&response.status_text)),
         }
     }
 
@@ -265,57 +200,43 @@ impl StoredStepResult {
             index: self.index,
             step_id: self.step_id,
             name: self.name.clone(),
-            state: self.state.into(),
+            state: self.state,
             elapsed: Duration::from_millis(self.elapsed_ms),
-            checks: self
-                .checks
-                .iter()
-                .map(|check| CheckOutcome {
-                    label: check.label.clone(),
-                    result: CheckResult {
-                        passed: check.passed,
-                        expected: check.expected.clone(),
-                        actual: check.actual.clone(),
-                    },
-                })
-                .collect(),
-            extracted: self
-                .extracted
-                .iter()
-                .map(|value| ExtractedValue {
-                    label: value.label.clone(),
-                    name: value.name.clone(),
-                    value: value.value.clone(),
-                })
-                .collect(),
-            error: self.error.as_ref().map(|error| SendError {
-                message: error.message.clone(),
-                hint: error.hint.clone(),
-            }),
+            checks: self.checks.clone(),
+            extracted: self.extracted.clone(),
+            error: self.error.clone(),
             response: None,
         }
     }
-}
 
-impl From<StepState> for StoredStepState {
-    fn from(state: StepState) -> Self {
-        match state {
-            StepState::Passed => Self::Passed,
-            StepState::Failed => Self::Failed,
-            StepState::Skipped => Self::Skipped,
-            StepState::Error => Self::Error,
-        }
+    /// The status code and its label: "404 Not Found", or just "404" for
+    /// runs saved without the text.
+    pub fn status_label(&self) -> Option<(u16, String)> {
+        let code = self.status?;
+        let text = self.status_text.clone();
+        Some((code, text.unwrap_or_else(|| code.to_string())))
     }
 }
 
-impl From<StoredStepState> for StepState {
-    fn from(state: StoredStepState) -> Self {
-        match state {
-            StoredStepState::Passed => Self::Passed,
-            StoredStepState::Failed => Self::Failed,
-            StoredStepState::Skipped => Self::Skipped,
-            StoredStepState::Error => Self::Error,
-        }
+fn capped_check(check: &CheckOutcome) -> CheckOutcome {
+    CheckOutcome {
+        label: cap(&check.label),
+        result: CheckResult {
+            passed: check.result.passed,
+            expected: cap(&check.result.expected),
+            actual: cap(&check.result.actual),
+        },
+    }
+}
+
+fn capped_extraction(value: &ExtractedValue) -> ExtractedValue {
+    ExtractedValue {
+        label: cap(&value.label),
+        name: cap(&value.name),
+        value: match &value.value {
+            Ok(text) => Ok(cap(text)),
+            Err(problem) => Err(cap(problem)),
+        },
     }
 }
 
@@ -330,7 +251,10 @@ mod tests {
         body_format::BodyFormat,
         test_suite::{
             DataFileError, MAX_RESULT_CHARS, ResponsePreview, RunEvent, RunSummary,
-            test_support::{api_steps, step_result_at, steps},
+            test_support::{
+                API_RUN_RECORD_V1, api_steps, run_summary, step_result_at, steps, stored_result,
+                tally,
+            },
         },
     };
 
@@ -365,10 +289,7 @@ mod tests {
             progress.apply(started(1, 1));
             progress.apply(RunEvent::StepFinished(step_result_at(0, 0, step, state)));
             let failed = usize::from(state != StepState::Passed);
-            progress.apply(event(RunSummary {
-                failed,
-                ..RunSummary::default()
-            }));
+            progress.apply(event(run_summary(0, failed, 0)));
             api(&progress).unwrap().outcome
         };
         assert_eq!(
@@ -428,9 +349,8 @@ mod tests {
         progress.apply(RunEvent::StepFinished(first.clone()));
         progress.apply(RunEvent::StepFinished(second.clone()));
         progress.apply(RunEvent::Finished(RunSummary {
-            failed: 2,
             duration: Duration::from_millis(30),
-            ..RunSummary::default()
+            ..run_summary(0, 2, 0)
         }));
 
         let record = api(&progress).unwrap();
@@ -439,7 +359,10 @@ mod tests {
         assert_eq!(api.step_ids, vec![a.id, b.id]);
         let stored = &api.results[0];
         assert_eq!(stored.len(), 2);
-        assert_eq!(stored[0].status, Some(500));
+        assert_eq!(
+            stored[0].status_label(),
+            Some((500, "Internal Server Error".into()))
+        );
         let Ok(value) = &stored[0].extracted[0].value else {
             panic!("expected a value");
         };
@@ -466,10 +389,7 @@ mod tests {
                 StepState::Passed,
             )));
         }
-        progress.apply(RunEvent::Finished(RunSummary {
-            passed: iterations,
-            ..RunSummary::default()
-        }));
+        progress.apply(RunEvent::Finished(run_summary(iterations, 0, 0)));
 
         let record = api(&progress).unwrap();
         let api = api_record(&record);
@@ -480,9 +400,11 @@ mod tests {
 
     #[test]
     fn kinds_and_outcomes_round_trip_as_text() {
-        for kind in [RunKind::Api, RunKind::Load] {
-            assert_eq!(RunKind::parse(kind.as_str()), Some(kind));
+        for kind in [SuiteType::Api, SuiteType::Load] {
+            assert_eq!(SuiteType::parse(kind.as_str()), Some(kind));
         }
+        assert_eq!(SuiteType::Api.as_str(), "api");
+        assert_eq!(SuiteType::Load.as_str(), "load");
         for outcome in [
             RunOutcome::Passed,
             RunOutcome::Failed,
@@ -491,6 +413,63 @@ mod tests {
         ] {
             assert_eq!(RunOutcome::parse(outcome.as_str()), Some(outcome));
         }
-        assert_eq!(RunKind::parse("other"), None);
+        assert_eq!(SuiteType::parse("other"), None);
+    }
+
+    #[test]
+    fn records_saved_before_status_text_still_decode() {
+        let api: ApiRunRecord = serde_json::from_str(API_RUN_RECORD_V1).unwrap();
+        assert_eq!(api.tally, tally(2, 3, 1));
+        assert_eq!(api.duration_ms, 1234);
+        assert_eq!(api.iterations, 2);
+        let (first, second) = (&api.results[0], &api.results[1]);
+        assert_eq!(first[0].state, StepState::Passed);
+        assert_eq!(
+            first[0].checks[0].result,
+            CheckResult {
+                passed: true,
+                expected: "200".into(),
+                actual: "200".into(),
+            }
+        );
+        assert_eq!(first[0].extracted[0].value, Ok("abc".into()));
+        assert_eq!(first[0].extracted[1].value, Err("No header X-Id".into()));
+        assert_eq!(first[1].status_label(), Some((404, "404".into())));
+        assert_eq!(first[2].state, StepState::Skipped);
+        assert_eq!(first[2].status_label(), None);
+        assert_eq!(second[0].state, StepState::Error);
+        assert_eq!(
+            second[0].error.as_ref().unwrap().hint.as_deref(),
+            Some("Is the server running?")
+        );
+        assert_eq!(second[1].error, Some(SendError::new("Request was deleted")));
+    }
+
+    #[test]
+    fn the_saved_format_is_unchanged_apart_from_status_text() {
+        let old: serde_json::Value = serde_json::from_str(API_RUN_RECORD_V1).unwrap();
+        let api: ApiRunRecord = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&api).unwrap(), old);
+
+        let data_file_failed = r#"{"tally":{"passed":0,"failed":0,"skipped":0},"duration_ms":0,
+            "step_ids":["00000000-0000-0000-0000-000000000001"],"iterations":0,"results":[],
+            "data_file_error":"The data file is empty"}"#;
+        let api: ApiRunRecord = serde_json::from_str(data_file_failed).unwrap();
+        assert_eq!(
+            api.data_file_error.as_deref(),
+            Some("The data file is empty")
+        );
+        assert!(api.results.is_empty());
+    }
+
+    #[test]
+    fn status_text_is_saved_next_to_the_code() {
+        let stored = stored_result(Uuid::nil(), "Ping", StepState::Passed);
+        let json = serde_json::to_value(&stored).unwrap();
+        assert_eq!(json["status"], 200);
+        assert_eq!(json["status_text"], "200 OK");
+        let back: StoredStepResult = serde_json::from_value(json).unwrap();
+        assert_eq!(back, stored);
+        assert_eq!(back.status_label(), Some((200, "200 OK".into())));
     }
 }

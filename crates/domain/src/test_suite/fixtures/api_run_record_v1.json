@@ -1,0 +1,96 @@
+{
+  "tally": {
+    "passed": 2,
+    "failed": 3,
+    "skipped": 1
+  },
+  "duration_ms": 1234,
+  "step_ids": [
+    "00000000-0000-0000-0000-000000000001",
+    "00000000-0000-0000-0000-000000000002",
+    "00000000-0000-0000-0000-000000000003"
+  ],
+  "iterations": 2,
+  "results": [
+    [
+      {
+        "index": 0,
+        "step_id": "00000000-0000-0000-0000-000000000001",
+        "name": "Login",
+        "state": "passed",
+        "elapsed_ms": 42,
+        "checks": [
+          {
+            "label": "Status is 200",
+            "passed": true,
+            "expected": "200",
+            "actual": "200"
+          }
+        ],
+        "extracted": [
+          {
+            "label": "Body $.token",
+            "name": "token",
+            "value": {
+              "Ok": "abc"
+            }
+          },
+          {
+            "label": "Header X-Id",
+            "name": "id",
+            "value": {
+              "Err": "No header X-Id"
+            }
+          }
+        ],
+        "status": 200
+      },
+      {
+        "index": 1,
+        "step_id": "00000000-0000-0000-0000-000000000002",
+        "name": "Get item",
+        "state": "failed",
+        "elapsed_ms": 7,
+        "checks": [
+          {
+            "label": "Status is 200",
+            "passed": false,
+            "expected": "200",
+            "actual": "404"
+          }
+        ],
+        "status": 404
+      },
+      {
+        "index": 2,
+        "step_id": "00000000-0000-0000-0000-000000000003",
+        "name": "Disabled",
+        "state": "skipped",
+        "elapsed_ms": 0
+      }
+    ],
+    [
+      {
+        "index": 0,
+        "step_id": "00000000-0000-0000-0000-000000000001",
+        "name": "Login",
+        "state": "error",
+        "elapsed_ms": 3,
+        "error": {
+          "message": "connection refused",
+          "hint": "Is the server running?"
+        }
+      },
+      {
+        "index": 1,
+        "step_id": "00000000-0000-0000-0000-000000000002",
+        "name": "Deleted request",
+        "state": "error",
+        "elapsed_ms": 0,
+        "error": {
+          "message": "Request was deleted"
+        }
+      }
+    ]
+  ]
+}

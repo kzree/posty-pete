@@ -1,10 +1,13 @@
 use std::{error::Error as StdError, fmt, io};
 
+use serde::{Deserialize, Serialize};
+
 /// Why a request got no response: the error chain as text, with advice when
 /// the cause is recognizable.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SendError {
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
 }
 

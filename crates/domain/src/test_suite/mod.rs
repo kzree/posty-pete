@@ -25,9 +25,8 @@ pub use edit::{
 };
 pub use references::{BrokenReference, ReferenceProblem, references};
 pub use run_record::{
-    ApiRunRecord, MAX_STORED_ITERATIONS, RunKind, RunOutcome, RunRecordSummary, StoredCheck,
-    StoredError, StoredExtraction, StoredStepResult, StoredStepState, TestRunListing,
-    TestRunRecord,
+    ApiRunRecord, MAX_STORED_ITERATIONS, RunOutcome, RunRecordSummary, StoredStepResult,
+    TestRunListing, TestRunRecord,
 };
 pub use runner::{EnvironmentOverride, RunContext, RunHandle};
 
@@ -236,6 +235,22 @@ impl SuiteType {
         match self {
             Self::Api => NEW_API_SUITE_NAME,
             Self::Load => NEW_LOAD_TEST_NAME,
+        }
+    }
+
+    /// How run history stores it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Api => "api",
+            Self::Load => "load",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "api" => Some(Self::Api),
+            "load" => Some(Self::Load),
+            _ => None,
         }
     }
 }

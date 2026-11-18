@@ -205,7 +205,14 @@ fn steps_run_in_order_and_disabled_ones_are_skipped() {
     assert_eq!(results[0].response.as_ref().unwrap().status, 200);
     assert!(results[1].response.is_none());
     let summary = finished(&events);
-    assert_eq!((summary.passed, summary.failed, summary.skipped), (2, 0, 1));
+    assert_eq!(
+        (
+            summary.tally.passed,
+            summary.tally.failed,
+            summary.tally.skipped
+        ),
+        (2, 0, 1)
+    );
     let paths: Vec<String> = heads(&seen)
         .iter()
         .map(|h| requested(h).to_owned())
@@ -302,7 +309,7 @@ fn failing_checks_and_extractions_fail_the_step_and_the_run_continues() {
     assert!(checks[1].1);
     assert!(results[1].extracted[0].value.is_err());
     let summary = finished(&events);
-    assert_eq!((summary.passed, summary.failed), (1, 2));
+    assert_eq!((summary.tally.passed, summary.tally.failed), (1, 2));
     assert!(summary.variables.is_empty());
 }
 
@@ -326,7 +333,7 @@ fn a_deleted_request_fails_its_step_and_the_run_continues() {
     assert_eq!(results[0].error.as_ref().unwrap().message, DELETED_REQUEST);
     assert_eq!(results[1].state, StepState::Passed);
     let summary = finished(&events);
-    assert_eq!((summary.passed, summary.failed), (1, 1));
+    assert_eq!((summary.tally.passed, summary.tally.failed), (1, 1));
 }
 
 #[test]
@@ -391,7 +398,7 @@ fn cancelling_aborts_the_request_in_flight_and_stops_the_run() {
     let finished: Vec<usize> = results(&received).iter().map(|r| r.index).collect();
     assert_eq!(finished, [0]);
     match received.last() {
-        Some(RunEvent::Cancelled(summary)) => assert_eq!(summary.passed, 1),
+        Some(RunEvent::Cancelled(summary)) => assert_eq!(summary.tally.passed, 1),
         other => panic!("not cancelled: {other:?}"),
     }
     assert_eq!(seen.recv_timeout(Duration::from_secs(2)).unwrap(), CLOSED);
@@ -569,7 +576,7 @@ fn repeat_runs_every_iteration_with_fresh_run_variables() {
         .collect();
     assert_eq!(tokens, ["stale", "abc", "stale", "abc", "stale", "abc"]);
     let summary = finished(&events);
-    assert_eq!((summary.passed, summary.failed), (6, 0));
+    assert_eq!((summary.tally.passed, summary.tally.failed), (6, 0));
     assert_eq!(
         summary.variables,
         RunVariables::from([("token".into(), "abc".into())])
@@ -585,7 +592,7 @@ fn zero_repeat_runs_once() {
         context(collection),
     );
     assert!(matches!(events[0], RunEvent::Started { iterations: 1, .. }));
-    assert_eq!(finished(&events).passed, 1);
+    assert_eq!(finished(&events).tally.passed, 1);
 }
 
 #[test]
@@ -741,7 +748,7 @@ fn each_data_row_is_an_iteration_between_extracted_values_and_the_environment() 
         ]
     );
     let summary = finished(&events);
-    assert_eq!(summary.passed, 8);
+    assert_eq!(summary.tally.passed, 8);
     assert_eq!(
         summary.data_row,
         RunVariables::from([

@@ -1,7 +1,9 @@
 use std::{collections::HashMap, sync::Arc};
 
 use chrono::{DateTime, Utc};
-use domain::test_suite::{RunContext, RunEvent, RunHandle, RunProgress, spawn_api_run};
+use domain::test_suite::{
+    RunContext, RunEvent, RunHandle, RunProgress, TestRunRecord, spawn_api_run,
+};
 use futures::StreamExt as _;
 use gpui::{Context, Task, Window};
 use uuid::Uuid;
@@ -152,8 +154,11 @@ impl Workspace {
         if ended {
             run.handle = None;
             let (started_at, progress) = (run.started_at, run.progress.clone());
+            let finished_at = Utc::now();
             self.history.update(cx, |history, _| {
-                history.record_api_run(suite_id, started_at, progress)
+                history.record_test_run(move || {
+                    TestRunRecord::api(suite_id, started_at, finished_at, &progress)
+                })
             });
         }
         if self.test_suite_view.read(cx).id() == Some(suite_id) {

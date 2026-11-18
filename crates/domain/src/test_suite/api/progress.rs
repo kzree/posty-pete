@@ -3,10 +3,11 @@
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::test_suite::{ApiSuite, DataFileError, RunEvent, RunSummary, StepResult, StepState};
+use crate::test_suite::{
+    ApiSuite, DataFileError, RunEvent, RunSummary, StepResult, StepState, Tally,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RunPhase {
@@ -27,14 +28,6 @@ pub enum StepProgress {
     },
     /// The run ended before the step got a result.
     NotRun,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Tally {
-    pub passed: usize,
-    /// Failed steps and steps with an error.
-    pub failed: usize,
-    pub skipped: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -146,19 +139,11 @@ impl RunProgress {
     /// Counts across every iteration so far.
     pub fn tally(&self) -> Tally {
         if let Some(summary) = &self.summary {
-            return Tally {
-                passed: summary.passed,
-                failed: summary.failed,
-                skipped: summary.skipped,
-            };
+            return summary.tally;
         }
         let mut tally = Tally::default();
         for result in self.results.iter().flat_map(|results| results.values()) {
-            match result.state {
-                StepState::Passed => tally.passed += 1,
-                StepState::Failed | StepState::Error => tally.failed += 1,
-                StepState::Skipped => tally.skipped += 1,
-            }
+            tally.count(result.state);
         }
         tally
     }
@@ -187,7 +172,7 @@ mod tests {
     use super::*;
     use crate::test_suite::{
         Step,
-        test_support::{STEP_ELAPSED, api_steps, step_finished, steps},
+        test_support::{STEP_ELAPSED, api_steps, run_summary, step_finished, steps, tally},
     };
 
     fn started(iteration: usize, index: usize, step: &Step) -> RunEvent {
@@ -225,22 +210,11 @@ mod tests {
         };
         assert_eq!(progress.step(0, a.id), Some(done(StepState::Failed)));
         assert_eq!(progress.step(0, b.id), Some(done(StepState::Skipped)));
-        assert_eq!(
-            progress.tally(),
-            Tally {
-                passed: 0,
-                failed: 1,
-                skipped: 1
-            }
-        );
+        assert_eq!(progress.tally(), tally(0, 1, 1));
         assert!(progress.is_running());
         assert_eq!(progress.step(0, Uuid::new_v4()), None);
 
-        progress.apply(RunEvent::Finished(RunSummary {
-            failed: 1,
-            skipped: 1,
-            ..RunSummary::default()
-        }));
+        progress.apply(RunEvent::Finished(run_summary(0, 1, 1)));
         assert_eq!(progress.phase(), &RunPhase::Finished);
         assert!(progress.summary().is_some());
     }
@@ -283,10 +257,7 @@ mod tests {
         });
         progress.apply(step_finished(0, 0, a, StepState::Passed));
         progress.apply(started(0, 1, b));
-        progress.apply(RunEvent::Cancelled(RunSummary {
-            passed: 1,
-            ..RunSummary::default()
-        }));
+        progress.apply(RunEvent::Cancelled(run_summary(1, 0, 0)));
 
         assert_eq!(progress.phase(), &RunPhase::Cancelled);
         assert_eq!(progress.step(0, b.id), Some(StepProgress::NotRun));

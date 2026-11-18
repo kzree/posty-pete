@@ -271,8 +271,8 @@ impl TestSuiteView {
             iterations: api.iterations,
         };
         let status = stored
-            .status
-            .map(|code| (code, SharedString::from(code.to_string())));
+            .status_label()
+            .map(|(code, label)| (code, SharedString::from(label)));
         let result = shown.result().cloned();
         v_flex()
             .children(result.map(|result| result_outcome(&result, shown.source(), status, cx)))

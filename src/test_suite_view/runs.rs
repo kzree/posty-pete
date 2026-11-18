@@ -278,7 +278,7 @@ pub(super) fn past_step_rows(
                 step_id: *id,
                 name: result.name.clone().into(),
                 progress: StepProgress::Done {
-                    state: result.state.into(),
+                    state: result.state,
                     elapsed: std::time::Duration::from_millis(result.elapsed_ms),
                 },
             }),
@@ -338,7 +338,7 @@ pub(super) fn kept_iterations_note(record: &ApiRunRecord) -> Option<String> {
 mod tests {
     use chrono::FixedOffset;
     use domain::test_suite::{
-        MAX_STORED_ITERATIONS, StoredStepState, Tally,
+        MAX_STORED_ITERATIONS, StepState, Tally,
         test_support::{STEP_ELAPSED, stored_result},
     };
 
@@ -352,7 +352,7 @@ mod tests {
             duration_ms: 30,
             step_ids: vec![a, b, gone],
             iterations: 1,
-            results: vec![vec![stored_result(a, "Login", StoredStepState::Failed)]],
+            results: vec![vec![stored_result(a, "Login", StepState::Failed)]],
             data_file_error: None,
         };
         let rows = past_step_rows(&record, 0, |id| (id == b).then(|| "Get user".into()));

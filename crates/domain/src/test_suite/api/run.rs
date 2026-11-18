@@ -7,6 +7,7 @@ use std::{
 };
 
 use futures::channel::{mpsc, oneshot};
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
@@ -68,7 +69,8 @@ pub enum RunEvent {
     Cancelled(RunSummary),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum StepState {
     /// A response, every check passed and every value extracted.
     Passed,
@@ -97,13 +99,14 @@ pub struct StepResult {
     pub response: Option<ResponsePreview>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckOutcome {
     pub label: String,
+    #[serde(flatten)]
     pub result: CheckResult,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExtractedValue {
     pub label: String,
     pub name: String,
@@ -123,12 +126,17 @@ pub struct ResponsePreview {
     pub truncated: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RunSummary {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tally {
     pub passed: usize,
     /// Failed steps and steps with an error.
     pub failed: usize,
     pub skipped: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RunSummary {
+    pub tally: Tally,
     pub duration: Duration,
     /// The last iteration's, for running single steps after the run.
     pub variables: RunVariables,
@@ -209,8 +217,10 @@ impl RunSummary {
         variables.extend(self.variables.iter().map(|(k, v)| (k.clone(), v.clone())));
         variables
     }
+}
 
-    fn count(&mut self, state: StepState) {
+impl Tally {
+    pub fn count(&mut self, state: StepState) {
         match state {
             StepState::Passed => self.passed += 1,
             StepState::Failed | StepState::Error => self.failed += 1,
@@ -301,7 +311,7 @@ async fn run(
                     .map_or(DELETED_REQUEST_NAME, |(_, saved)| saved.name.as_str());
                 StepResult::new(iteration, index, step, name, StepState::Skipped)
             };
-            summary.count(result.state);
+            summary.tally.count(result.state);
             result.set_variables(&mut summary.variables);
             emit(RunEvent::StepFinished(result));
         }

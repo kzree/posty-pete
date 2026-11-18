@@ -7,10 +7,14 @@ use uuid::Uuid;
 
 use super::{
     ApiRunRecord, ApiSuite, LoadEndpoint, LoadTest, RequestRef, ResponsePreview, RunEvent,
-    RunOutcome, RunRecordSummary, Step, StepResult, StepState, StoredStepResult, StoredStepState,
+    RunOutcome, RunRecordSummary, RunSummary, Step, StepResult, StepState, StoredStepResult,
     SuiteKind, SuiteType, Tally, TestRunRecord, TestSuite,
 };
 use crate::body_format::BodyFormat;
+
+/// An API run record's `summary` JSON as saved before task 157: three
+/// steps over two iterations, with checks, extracted values and errors.
+pub const API_RUN_RECORD_V1: &str = include_str!("fixtures/api_run_record_v1.json");
 
 /// How long every built step result took.
 pub const STEP_ELAPSED: Duration = Duration::from_millis(12);
@@ -83,6 +87,22 @@ pub fn step_result_at(iteration: usize, index: usize, step: &Step, state: StepSt
     }
 }
 
+pub fn tally(passed: usize, failed: usize, skipped: usize) -> Tally {
+    Tally {
+        passed,
+        failed,
+        skipped,
+    }
+}
+
+/// A summary with these counts, 0 duration and no variables.
+pub fn run_summary(passed: usize, failed: usize, skipped: usize) -> RunSummary {
+    RunSummary {
+        tally: tally(passed, failed, skipped),
+        ..RunSummary::default()
+    }
+}
+
 pub fn step_finished(iteration: usize, index: usize, step: &Step, state: StepState) -> RunEvent {
     RunEvent::StepFinished(step_result_at(iteration, index, step, state))
 }
@@ -99,8 +119,8 @@ pub fn json_response(body: &str) -> ResponsePreview {
     }
 }
 
-/// The first step's stored result: 200 after [`STEP_ELAPSED`].
-pub fn stored_result(step_id: Uuid, name: &str, state: StoredStepState) -> StoredStepResult {
+/// The first step's stored result: 200 OK after [`STEP_ELAPSED`].
+pub fn stored_result(step_id: Uuid, name: &str, state: StepState) -> StoredStepResult {
     StoredStepResult {
         index: 0,
         step_id,
@@ -111,6 +131,7 @@ pub fn stored_result(step_id: Uuid, name: &str, state: StoredStepState) -> Store
         extracted: Vec::new(),
         error: None,
         status: Some(200),
+        status_text: Some("200 OK".into()),
     }
 }
 
@@ -128,11 +149,7 @@ pub fn api_run_record(
         finished_at: started_at + TimeDelta::seconds(1),
         outcome: RunOutcome::Failed,
         summary: RunRecordSummary::Api(ApiRunRecord {
-            tally: Tally {
-                passed: 1,
-                failed: 1,
-                skipped: 0,
-            },
+            tally: tally(1, 1, 0),
             duration_ms: 800,
             step_ids,
             iterations: 2,

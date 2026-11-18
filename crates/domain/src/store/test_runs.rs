@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::history::HistoryStore;
 use crate::test_suite::{
-    RunKind, RunOutcome, RunRecordSummary, Tally, TestRunListing, TestRunRecord,
+    RunOutcome, RunRecordSummary, SuiteType, Tally, TestRunListing, TestRunRecord,
 };
 
 /// A history database migration. `kind` leaves room for load runs, whose
@@ -100,11 +100,11 @@ impl HistoryStore {
             return Ok(None);
         };
         let summary = match listing.kind {
-            RunKind::Api => {
+            SuiteType::Api => {
                 let summary: String = row.get(8)?;
                 RunRecordSummary::Api(serde_json::from_str(&summary)?)
             }
-            RunKind::Load => {
+            SuiteType::Load => {
                 tracing::warn!(id, "load test runs can't be read yet");
                 return Ok(None);
             }
@@ -176,7 +176,7 @@ impl RawListing {
             Some(TestRunListing {
                 id,
                 suite_id: Uuid::parse_str(&self.suite_id).ok()?,
-                kind: RunKind::parse(&self.kind)?,
+                kind: SuiteType::parse(&self.kind)?,
                 started_at: DateTime::from_timestamp_millis(self.started_at)?,
                 finished_at: DateTime::from_timestamp_millis(self.finished_at)?,
                 outcome: RunOutcome::parse(&self.outcome)?,
@@ -207,8 +207,8 @@ mod tests {
         request::Request,
         store::test_support::TempDir,
         test_suite::{
-            StoredStepState,
-            test_support::{api_run_record, stored_result},
+            StepState,
+            test_support::{API_RUN_RECORD_V1, api_run_record, stored_result, tally},
         },
     };
 
@@ -218,7 +218,7 @@ mod tests {
 
     fn run(suite_id: Uuid, started_at: DateTime<Utc>) -> TestRunRecord {
         let step_id = Uuid::new_v4();
-        let login = stored_result(step_id, "Login", StoredStepState::Passed);
+        let login = stored_result(step_id, "Login", StepState::Passed);
         api_run_record(suite_id, started_at, vec![step_id], vec![vec![login]])
     }
 
@@ -240,12 +240,39 @@ mod tests {
 
         let listed = store.test_runs(suite).unwrap();
         assert_eq!(listed, vec![inserted.clone()]);
-        assert_eq!(listed[0].kind, RunKind::Api);
+        assert_eq!(listed[0].kind, SuiteType::Api);
         assert_eq!(listed[0].outcome, RunOutcome::Failed);
         assert_eq!(listed[0].tally.unwrap().failed, 1);
         assert_eq!(listed[0].duration, Some(Duration::from_millis(800)));
         assert_eq!(store.test_run(inserted.id).unwrap(), Some(record));
         assert_eq!(store.test_run(inserted.id + 1).unwrap(), None);
+    }
+
+    #[test]
+    fn runs_saved_in_the_first_format_still_load() {
+        let store = HistoryStore::open_in_memory().unwrap();
+        let suite = Uuid::new_v4();
+        store
+            .conn
+            .execute(
+                "INSERT INTO test_runs (suite_id, kind, started_at, finished_at, outcome, summary)
+                 VALUES (?1, 'api', 1763380800000, 1763380802000, 'failed', ?2)",
+                params![suite.to_string(), API_RUN_RECORD_V1],
+            )
+            .unwrap();
+
+        let listed = store.test_runs(suite).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].kind, SuiteType::Api);
+        assert_eq!(listed[0].outcome, RunOutcome::Failed);
+        assert_eq!(listed[0].tally, Some(tally(2, 3, 1)));
+        assert_eq!(listed[0].duration, Some(Duration::from_millis(1234)));
+
+        let record = store.test_run(listed[0].id).unwrap().unwrap();
+        let RunRecordSummary::Api(api) = &record.summary;
+        assert_eq!(record.started_at, at("2025-11-17T12:00:00Z"));
+        assert_eq!(api.results[0].len(), 3);
+        assert_eq!(api.results[0][1].status_label(), Some((404, "404".into())));
     }
 
     #[test]

@@ -15,9 +15,10 @@ pub use check::{
 pub use data_file::{DataFile, DataFileError, DataPreview};
 pub use extraction::{ExtractSource, Extraction, extract_all};
 pub use generate::{add_steps, generated_step, generated_steps};
-pub use progress::{RunPhase, RunProgress, StepProgress, Tally, duration_text};
+pub use progress::{RunPhase, RunProgress, StepProgress, duration_text};
 pub use response_query::MAX_RESULT_CHARS;
 pub use run::{
     CheckOutcome, DELETED_REQUEST, ExtractedValue, PREVIEW_BODY_BYTES, ResponsePreview, RunEvent,
-    RunEvents, RunSummary, RunVariables, StepResult, StepState, spawn_api_run, spawn_single_step,
+    RunEvents, RunSummary, RunVariables, StepResult, StepState, Tally, spawn_api_run,
+    spawn_single_step,
 };

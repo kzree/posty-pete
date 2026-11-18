@@ -1,11 +1,11 @@
-use std::{mem, sync::Arc, time::Duration};
+use std::{mem, time::Duration};
 
 use anyhow::{Context as _, anyhow};
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use domain::{
     history::{self, HistoryRecord, HistoryRequest, HistorySummary, OpenMode},
     store::{self, history::HistoryStore},
-    test_suite::{RunProgress, TestRunListing, TestRunRecord},
+    test_suite::{TestRunListing, TestRunRecord},
 };
 use futures::{
     StreamExt,
@@ -210,17 +210,14 @@ impl History {
         );
     }
 
-    /// Saves a finished API run; the record is built off the UI thread.
-    /// Does nothing for a run that's still going.
-    pub fn record_api_run(
+    /// Saves a finished test run. `build` runs on the history worker, off
+    /// the UI thread; it returns `None` when there's nothing to save.
+    pub fn record_test_run(
         &mut self,
-        suite_id: Uuid,
-        started_at: DateTime<Utc>,
-        progress: Arc<RunProgress>,
+        build: impl FnOnce() -> Option<TestRunRecord> + Send + 'static,
     ) {
-        let finished_at = Utc::now();
         let job: Job = Box::new(move |store| {
-            let record = TestRunRecord::api(suite_id, started_at, finished_at, &progress)?;
+            let record = build()?;
             Some(match store.insert_test_run(&record) {
                 Ok(listing) => HistoryEvent::TestRunRecorded {
                     suite_id: listing.suite_id,
