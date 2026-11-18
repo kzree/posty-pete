@@ -128,7 +128,7 @@ impl SuiteBody {
     fn number_inputs(&self) -> &[NumberInput] {
         match self {
             Self::Api(page) => &page.numbers,
-            Self::Load(_) => &[],
+            Self::Load(page) => &page.numbers,
         }
     }
 }
@@ -199,6 +199,7 @@ impl TestSuiteView {
         self.request_runs(cx);
         self.sync_details(window, cx);
         self.sync_name_input(!same, window, cx);
+        self.sync_endpoint_inputs(window, cx);
         self.sync_number_inputs(!same || rebuilt, window, cx);
         self.sync_data_preview(cx);
         cx.notify();
@@ -219,10 +220,14 @@ impl TestSuiteView {
                 true
             }
             (Some(SuiteType::Load), SuiteBody::Api(_)) => {
-                self.body = SuiteBody::Load(LoadPage);
+                self.body = SuiteBody::Load(LoadPage::new());
                 true
             }
             (_, SuiteBody::Api(page)) if !same => {
+                page.reset();
+                false
+            }
+            (_, SuiteBody::Load(page)) if !same => {
                 page.reset();
                 false
             }
@@ -406,7 +411,7 @@ impl TestSuiteView {
     fn render_suite(&self, suite: &TestSuite, cx: &mut Context<Self>) -> impl IntoElement {
         let body = match &self.body {
             SuiteBody::Api(page) => self.render_api_body(suite, page, cx),
-            SuiteBody::Load(page) => page.render(suite, cx),
+            SuiteBody::Load(page) => self.render_load_body(suite, page, cx),
         };
         v_flex()
             .id("test-suite-view")
@@ -442,6 +447,7 @@ fn type_label(suite_type: SuiteType) -> &'static str {
 impl Render for TestSuiteView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_details(window, cx);
+        self.sync_endpoint_inputs(window, cx);
         self.sync_data_preview(cx);
         self.sync_result_body(window, cx);
         match self.draft.clone() {

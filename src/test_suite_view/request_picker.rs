@@ -1,6 +1,10 @@
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
-use domain::{collection::Collection, request::HttpMethod, test_suite::RequestRef};
+use domain::{
+    collection::Collection,
+    request::HttpMethod,
+    test_suite::{ReferenceProblem, RequestRef, TestSuite},
+};
 use gpui::{
     App, AppContext as _, Context, Entity, Focusable as _, IntoElement, ParentElement as _, Render,
     SharedString, Styled as _, Subscription, Window, div, px,
@@ -15,7 +19,60 @@ use gpui_component::{
     select::{SearchableVec, Select, SelectEvent, SelectState},
 };
 
+use super::TestSuiteView;
 use crate::ui::{location_select::confirm_on_enter, method_label::method_label};
+
+pub const DELETED_REQUEST: &str = "Deleted request";
+
+/// A step's or endpoint's request as rows show it.
+pub struct RequestDetails {
+    pub method: HttpMethod,
+    pub name: String,
+    /// The collection and folders holding it.
+    pub location: Option<SharedString>,
+}
+
+/// `None` when the request is gone.
+pub fn request_details(
+    request: RequestRef,
+    collections: &[Arc<Collection>],
+) -> Option<RequestDetails> {
+    let (collection, saved) = request.find(collections)?;
+    let location = collection
+        .request_paths()
+        .into_iter()
+        .find(|(s, _)| s.id == saved.id)
+        .map(|(_, path)| SharedString::from(path));
+    Some(RequestDetails {
+        method: saved.request.method,
+        name: saved.name.clone(),
+        location,
+    })
+}
+
+pub fn problem_text(problem: ReferenceProblem) -> &'static str {
+    match problem {
+        ReferenceProblem::Missing => "Request was deleted",
+        ReferenceProblem::OtherCollection => "Request is in another collection",
+    }
+}
+
+/// Why nothing can be added from the picker.
+pub fn no_requests_hint(suite: &TestSuite) -> &'static str {
+    match suite.collection_id {
+        Some(_) => "This collection has no saved requests",
+        None => "There are no saved requests",
+    }
+}
+
+impl TestSuiteView {
+    /// The requests a step or endpoint can use: the suite's collection's, or
+    /// every collection's for a standalone suite.
+    pub(super) fn pickable_requests(&self) -> Vec<RequestItem> {
+        let only = self.draft.as_ref().and_then(|suite| suite.collection_id);
+        request_items(&self.collections, only)
+    }
+}
 
 #[derive(Clone)]
 pub struct RequestItem {

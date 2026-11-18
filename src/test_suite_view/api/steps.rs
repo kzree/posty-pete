@@ -21,15 +21,15 @@ use uuid::Uuid;
 use super::{ApiPage, run::ShownRun};
 use crate::test_suite_view::{
     TestSuiteView,
-    request_picker::{PickerText, RequestItem, open_request_picker, request_items},
+    request_picker::{
+        DELETED_REQUEST, PickerText, no_requests_hint, open_request_picker, request_details,
+    },
 };
 use crate::ui::rename_dialog::open_rename_dialog;
 pub(super) use row::render_past_row;
 use row::render_row;
 
 mod row;
-
-const DELETED_REQUEST: &str = "Deleted request";
 
 /// What a step row shows.
 #[derive(Clone, Debug, PartialEq)]
@@ -58,27 +58,19 @@ pub(in crate::test_suite_view) fn step_rows(
     api.steps
         .iter()
         .map(|step| {
-            let found = step.request.find(collections);
-            let location = found.and_then(|(collection, saved)| {
-                collection
-                    .request_paths()
-                    .into_iter()
-                    .find(|(s, _)| s.id == saved.id)
-                    .map(|(_, path)| SharedString::from(path))
-            });
-            let request_name = found.map(|(_, saved)| saved.name.as_str());
+            let found = request_details(step.request, collections);
             let name = step
                 .name
                 .as_deref()
-                .or(request_name)
+                .or(found.as_ref().map(|found| found.name.as_str()))
                 .unwrap_or(DELETED_REQUEST);
             StepRow {
                 id: step.id,
                 request: step.request,
                 enabled: step.enabled,
                 name: SharedString::from(name.to_string()),
-                method: found.map(|(_, saved)| saved.request.method),
-                location,
+                method: found.as_ref().map(|found| found.method),
+                location: found.and_then(|found| found.location),
                 checks: step.checks.len(),
                 problem: broken.iter().find(|b| b.id == step.id).map(|b| b.problem),
             }
@@ -168,13 +160,6 @@ impl TestSuiteView {
         {
             self.move_step(step_id, to, cx);
         }
-    }
-
-    /// The requests a step can use: the suite's collection's, or every
-    /// collection's for a standalone suite.
-    fn pickable_requests(&self) -> Vec<RequestItem> {
-        let only = self.draft.as_ref().and_then(|suite| suite.collection_id);
-        request_items(&self.collections, only)
     }
 
     fn pick_new_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -333,13 +318,6 @@ impl TestSuiteView {
             )
             .child(div().flex_1().min_h_0().overflow_y_scrollbar().child(list))
             .into_any_element()
-    }
-}
-
-fn no_requests_hint(suite: &TestSuite) -> &'static str {
-    match suite.collection_id {
-        Some(_) => "This collection has no saved requests",
-        None => "There are no saved requests",
     }
 }
 

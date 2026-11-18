@@ -3,10 +3,13 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use super::{
-    ApiOptions, ApiSuite, Check, Extraction, LoadEndpoint, RequestRef, Step, SuiteKind, SuiteType,
-    TestSuite,
+    ApiOptions, ApiSuite, Check, Extraction, RequestRef, Step, SuiteKind, SuiteType, TestSuite,
 };
 use crate::{collection::Collection, environment::unique_name};
+
+mod endpoints;
+
+pub use endpoints::*;
 
 pub fn find(suites: &[Arc<TestSuite>], id: Uuid) -> Option<&TestSuite> {
     suites
@@ -277,44 +280,6 @@ pub fn remove_extraction(suite: &mut Arc<TestSuite>, step_id: Uuid, index: usize
     remove_item(suite, step_id, EXTRACTIONS, index)
 }
 
-/// Appends an endpoint sending `request`, with weight 1. Returns its id, or
-/// `None`, changing (and copying) nothing, if it's not a load test.
-pub fn add_endpoint(suite: &mut Arc<TestSuite>, request: RequestRef) -> Option<Uuid> {
-    let endpoint = LoadEndpoint::new(request);
-    let id = endpoint.id;
-    modify_endpoints(suite, |endpoints| {
-        endpoints.push(endpoint);
-        true
-    })
-    .then_some(id)
-}
-
-/// Returns `false`, changing (and copying) nothing, if there's no such
-/// endpoint.
-pub fn remove_endpoint(suite: &mut Arc<TestSuite>, endpoint_id: Uuid) -> bool {
-    let index =
-        endpoints(suite).and_then(|endpoints| endpoints.iter().position(|e| e.id == endpoint_id));
-    index.is_some_and(|index| {
-        modify_endpoints(suite, |endpoints| {
-            endpoints.remove(index);
-            true
-        })
-    })
-}
-
-/// Moves the endpoint to index `to` of the reordered list; see [`move_step`].
-pub fn move_endpoint(suite: &mut Arc<TestSuite>, endpoint_id: Uuid, to: usize) -> bool {
-    let from =
-        endpoints(suite).and_then(|endpoints| move_from(endpoints, |e| e.id, endpoint_id, to));
-    from.is_some_and(|from| {
-        modify_endpoints(suite, |endpoints| {
-            let endpoint = endpoints.remove(from);
-            endpoints.insert(to, endpoint);
-            true
-        })
-    })
-}
-
 /// The current index of `id` if moving it to `to` changes something.
 fn move_from<T>(items: &[T], id_of: impl Fn(&T) -> Uuid, id: Uuid, to: usize) -> Option<usize> {
     let from = items.iter().position(|item| id_of(item) == id)?;
@@ -373,10 +338,6 @@ fn remove_item<T>(
         })
 }
 
-fn endpoints(suite: &TestSuite) -> Option<&[LoadEndpoint]> {
-    suite.load().map(|load| load.endpoints.as_slice())
-}
-
 /// Runs `f` on an API suite, copying it first if it's shared. Returns
 /// `false`, copying nothing, if it's a load test.
 fn modify_api(suite: &mut Arc<TestSuite>, f: impl FnOnce(&mut ApiSuite) -> bool) -> bool {
@@ -388,16 +349,6 @@ pub(super) fn modify_steps(
     f: impl FnOnce(&mut Vec<Step>) -> bool,
 ) -> bool {
     modify_api(suite, |api| f(&mut api.steps))
-}
-
-fn modify_endpoints(
-    suite: &mut Arc<TestSuite>,
-    f: impl FnOnce(&mut Vec<LoadEndpoint>) -> bool,
-) -> bool {
-    suite.load().is_some()
-        && Arc::make_mut(suite)
-            .load_mut()
-            .is_some_and(|load| f(&mut load.endpoints))
 }
 
 #[cfg(test)]
@@ -420,10 +371,6 @@ mod tests {
         steps(suite).unwrap().iter().map(|s| s.id).collect()
     }
 
-    fn endpoint_ids(suite: &TestSuite) -> Vec<Uuid> {
-        endpoints(suite).unwrap().iter().map(|e| e.id).collect()
-    }
-
     /// An API suite with three steps, and their ids.
     fn with_steps() -> (Arc<TestSuite>, Vec<Uuid>) {
         let mut suite = new_suite(SuiteType::Api);
@@ -431,15 +378,6 @@ mod tests {
             .map(|_| add_step(&mut suite, request_ref()).unwrap())
             .collect();
         (suite, steps)
-    }
-
-    /// A load test with three endpoints, and their ids.
-    fn with_endpoints() -> (Arc<TestSuite>, Vec<Uuid>) {
-        let mut suite = new_suite(SuiteType::Load);
-        let endpoints = (0..3)
-            .map(|_| add_endpoint(&mut suite, request_ref()).unwrap())
-            .collect();
-        (suite, endpoints)
     }
 
     #[test]
@@ -677,57 +615,6 @@ mod tests {
         assert!(!move_step(&mut suite, s[1], 1));
         assert!(!move_step(&mut suite, s[1], 3));
         assert!(!move_step(&mut suite, Uuid::new_v4(), 0));
-        assert!(Arc::ptr_eq(&before, &suite));
-    }
-
-    #[test]
-    fn add_endpoint_appends_with_weight_one() {
-        let mut suite = new_suite(SuiteType::Load);
-        let request = request_ref();
-        let first = add_endpoint(&mut suite, request).unwrap();
-        let second = add_endpoint(&mut suite, request_ref()).unwrap();
-
-        assert_eq!(endpoint_ids(&suite), [first, second]);
-        let endpoint = &endpoints(&suite).unwrap()[0];
-        assert_eq!(
-            *endpoint,
-            LoadEndpoint {
-                id: first,
-                request,
-                weight: 1,
-                thresholds: None,
-            }
-        );
-    }
-
-    #[test]
-    fn endpoints_only_go_in_load_tests() {
-        let mut api = new_suite(SuiteType::Api);
-        let before = api.clone();
-
-        assert_eq!(add_endpoint(&mut api, request_ref()), None);
-        assert!(!remove_endpoint(&mut api, Uuid::new_v4()));
-        assert!(!move_endpoint(&mut api, Uuid::new_v4(), 0));
-        assert!(Arc::ptr_eq(&before, &api));
-    }
-
-    #[test]
-    fn remove_endpoint_removes_only_it() {
-        let (mut suite, e) = with_endpoints();
-        assert!(remove_endpoint(&mut suite, e[0]));
-        assert_eq!(endpoint_ids(&suite), [e[1], e[2]]);
-        assert!(!remove_endpoint(&mut suite, e[0]));
-    }
-
-    #[test]
-    fn move_endpoint_reorders_and_rejects_no_ops() {
-        let (mut suite, e) = with_endpoints();
-        assert!(move_endpoint(&mut suite, e[2], 0));
-        assert_eq!(endpoint_ids(&suite), [e[2], e[0], e[1]]);
-
-        let before = suite.clone();
-        assert!(!move_endpoint(&mut suite, e[2], 0));
-        assert!(!move_endpoint(&mut suite, e[2], 5));
         assert!(Arc::ptr_eq(&before, &suite));
     }
 

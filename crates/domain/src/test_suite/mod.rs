@@ -22,7 +22,8 @@ pub use edit::{
     add_check, add_endpoint, add_extraction, add_step, create, delete, delete_for_collection,
     detach_orphans, duplicate, duplicate_step, find, modify, modify_step, move_endpoint, move_step,
     remove_check, remove_endpoint, remove_extraction, remove_step, rename, rename_step, set_check,
-    set_extraction, set_options, set_step_enabled, set_step_request,
+    set_endpoint_request, set_endpoint_thresholds, set_endpoint_weight, set_extraction,
+    set_options, set_step_enabled, set_step_request,
 };
 pub use load::*;
 pub use references::{BrokenReference, ReferenceProblem, references};

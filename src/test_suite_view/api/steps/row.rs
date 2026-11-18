@@ -19,7 +19,9 @@ use uuid::Uuid;
 
 use super::StepRow;
 use crate::{
-    test_suite_view::{TestSuiteView, TestSuiteViewEvent, run::step_status},
+    test_suite_view::{
+        TestSuiteView, TestSuiteViewEvent, request_picker::problem_text, run::step_status,
+    },
     ui::{
         context_menu::{emit_item, update_item},
         method_label::method_label,
@@ -31,13 +33,6 @@ fn check_count(count: usize) -> SharedString {
         0 => "No checks".into(),
         1 => "1 check".into(),
         n => format!("{n} checks").into(),
-    }
-}
-
-fn problem_text(problem: ReferenceProblem) -> &'static str {
-    match problem {
-        ReferenceProblem::Missing => "Request was deleted",
-        ReferenceProblem::OtherCollection => "Request is in another collection",
     }
 }
 

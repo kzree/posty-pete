@@ -25,6 +25,14 @@ impl Thresholds {
         }
     }
 
+    /// Whether danger, when both are set, is at least warning.
+    pub fn is_ordered(&self) -> bool {
+        match (self.warning_ms, self.danger_ms) {
+            (Some(warning), Some(danger)) => danger >= warning,
+            _ => true,
+        }
+    }
+
     /// `self`'s thresholds, with `fallback`'s where `self` has none.
     pub fn or(self, fallback: Thresholds) -> Thresholds {
         Thresholds {

@@ -553,6 +553,7 @@ fn a_reload_while_typing_keeps_typed_check_and_extraction_fields(cx: &mut TestAp
     assert_eq!(ms.read_with(cx, |input, _| input.value()), "900");
 }
 
+mod load;
 mod options;
 mod results;
 mod run;

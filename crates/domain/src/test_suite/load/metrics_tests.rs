@@ -311,3 +311,15 @@ fn an_endpoint_override_falls_back_to_the_test_per_threshold() {
     assert_eq!(test.thresholds_for(None), test.thresholds);
     assert_eq!(test.thresholds_for(Some(Uuid::new_v4())), test.thresholds);
 }
+
+#[test]
+fn danger_below_warning_is_out_of_order() {
+    let thresholds = |warning_ms, danger_ms| Thresholds {
+        warning_ms,
+        danger_ms,
+    };
+    assert!(thresholds(Some(200), Some(200)).is_ordered());
+    assert!(thresholds(Some(200), None).is_ordered());
+    assert!(thresholds(None, Some(10)).is_ordered());
+    assert!(!thresholds(Some(200), Some(199)).is_ordered());
+}

@@ -1,5 +1,6 @@
 //! Whole-number fields typed into the suite, saved after the save delay
-//! like the name: an API suite's repeat and delay.
+//! like the name: an API suite's repeat and delay, a load test endpoint's
+//! weight and threshold override.
 
 use std::sync::Arc;
 
@@ -14,8 +15,10 @@ use gpui_component::{
     v_flex,
 };
 
+use uuid::Uuid;
+
 use super::{
-    TestSuiteView,
+    TestSuiteView, load,
     typed::{FieldKey, TypedEdit},
 };
 
@@ -24,6 +27,9 @@ use super::{
 pub(super) enum NumberField {
     Repeat,
     DelayMs,
+    EndpointWeight(Uuid),
+    EndpointWarningMs(Uuid),
+    EndpointDangerMs(Uuid),
 }
 
 /// What a number field takes.
@@ -50,6 +56,18 @@ impl NumberField {
                 problem: "Enter a whole number of milliseconds.",
                 placeholder: "0",
             },
+            Self::EndpointWeight(_) => NumberRule {
+                min: 1,
+                optional: false,
+                problem: "Enter a whole number from 1.",
+                placeholder: "1",
+            },
+            Self::EndpointWarningMs(_) | Self::EndpointDangerMs(_) => NumberRule {
+                min: 1,
+                optional: true,
+                problem: "Enter milliseconds from 1, or leave empty.",
+                placeholder: "Default",
+            },
         }
     }
 
@@ -72,21 +90,27 @@ impl NumberField {
 
     /// The field's value in `suite`; `None` when the suite has no such field.
     pub(super) fn value(self, suite: &TestSuite) -> Option<Option<u32>> {
-        let options = &suite.api()?.options;
-        Some(Some(match self {
-            Self::Repeat => options.repeat,
-            Self::DelayMs => options.delay_ms,
-        }))
+        match self {
+            Self::Repeat | Self::DelayMs => {
+                let options = &suite.api()?.options;
+                Some(Some(match self {
+                    Self::Repeat => options.repeat,
+                    _ => options.delay_ms,
+                }))
+            }
+            Self::EndpointWeight(_) | Self::EndpointWarningMs(_) | Self::EndpointDangerMs(_) => {
+                load::endpoint_number(self, suite)
+            }
+        }
     }
 
     /// Sets the field in `suite`; false if that changed nothing.
     pub(super) fn set(self, suite: &mut Arc<TestSuite>, value: Option<u32>) -> bool {
-        let Some(value) = value else {
-            return false;
-        };
-        match self {
-            Self::Repeat => set_option(suite, |options| options.repeat = value),
-            Self::DelayMs => set_option(suite, |options| options.delay_ms = value),
+        match (self, value) {
+            (Self::Repeat, Some(value)) => set_option(suite, |options| options.repeat = value),
+            (Self::DelayMs, Some(value)) => set_option(suite, |options| options.delay_ms = value),
+            (Self::Repeat | Self::DelayMs, None) => false,
+            _ => load::set_endpoint_number(self, suite, value),
         }
     }
 }
@@ -99,7 +123,7 @@ fn set_option(suite: &mut Arc<TestSuite>, f: impl FnOnce(&mut ApiOptions)) -> bo
     test_suite::set_options(suite, options)
 }
 
-fn value_text(value: Option<u32>) -> String {
+pub(super) fn value_text(value: Option<u32>) -> String {
     value.map(|value| value.to_string()).unwrap_or_default()
 }
 
@@ -241,5 +265,25 @@ mod tests {
         assert_eq!(NumberField::DelayMs.parse(""), None);
         assert!(NumberField::Repeat.problem("0").is_some());
         assert_eq!(NumberField::DelayMs.problem("250"), None);
+    }
+
+    #[test]
+    fn weights_are_at_least_one_and_thresholds_optional() {
+        let id = Uuid::new_v4();
+        let (weight, warning) = (
+            NumberField::EndpointWeight(id),
+            NumberField::EndpointWarningMs(id),
+        );
+        assert_eq!(weight.parse("2"), Some(Some(2)));
+        assert_eq!(weight.parse("0"), None);
+        assert_eq!(weight.parse(""), None);
+        assert!(weight.problem("x").is_some());
+        assert_eq!(warning.parse(" "), Some(None));
+        assert_eq!(warning.parse("250"), Some(Some(250)));
+        assert_eq!(warning.parse("0"), None);
+        assert_eq!(
+            NumberField::EndpointDangerMs(id).problem("-5"),
+            warning.problem("0")
+        );
     }
 }
