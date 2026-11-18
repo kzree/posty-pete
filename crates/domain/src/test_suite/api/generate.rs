@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use uuid::Uuid;
 
-use super::{
+use crate::test_suite::{
     Check, RequestRef, Step, TestSuite,
     edit::{modify_steps, steps},
 };

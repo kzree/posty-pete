@@ -1,16 +1,14 @@
 //! Declarative checks on a response: status, time, headers, body text and
 //! JSON paths (RFC 9535, via `serde_json_path`).
 
-use std::cell::OnceCell;
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use serde_json_path::JsonPath;
 
+use super::response_query::{
+    Body, cap, describe_nodes, header_values, json_query, single_match, unknown_type,
+};
 use crate::response::{Response, StatusClass};
-
-/// Longest `expected` or `actual` text, in characters.
-pub const MAX_RESULT_CHARS: usize = 200;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -292,37 +290,6 @@ impl Check {
     }
 }
 
-/// The response body, with its JSON parsed on first use.
-pub(super) struct Body<'a> {
-    response: &'a Response,
-    json: OnceCell<Option<Value>>,
-}
-
-impl<'a> Body<'a> {
-    pub(super) fn new(response: &'a Response) -> Self {
-        Self {
-            response,
-            json: OnceCell::new(),
-        }
-    }
-
-    fn text(&self) -> Result<&'a str, String> {
-        match self.response.text() {
-            Some(text) => Ok(text),
-            None if self.response.is_binary() => Err("Body is binary".into()),
-            None => Err("Body isn't available".into()),
-        }
-    }
-
-    fn json(&self) -> Result<&Value, String> {
-        let text = self.text().map_err(|_| "Body isn't JSON".to_owned())?;
-        self.json
-            .get_or_init(|| serde_json::from_str(text).ok())
-            .as_ref()
-            .ok_or_else(|| "Body isn't JSON".into())
-    }
-}
-
 /// How the editor shows a JSON check value: plain text for a string that
 /// wouldn't read back as JSON, JSON otherwise.
 pub fn json_value_text(value: &Value) -> String {
@@ -345,12 +312,6 @@ pub fn json_path_problem(path: &str) -> Option<String> {
         .map(|err| format!("Invalid JSON path: {err}"))
 }
 
-/// The values `path` matches in the JSON body.
-pub(super) fn json_query<'b>(body: &'b Body, path: &str) -> Result<Vec<&'b Value>, String> {
-    let path = JsonPath::parse(path.trim()).map_err(|err| format!("Invalid JSON path: {err}"))?;
-    Ok(path.query(body.json()?).all())
-}
-
 fn json_check(
     body: &Body,
     path: &str,
@@ -360,19 +321,6 @@ fn json_check(
     match json_query(body, path) {
         Ok(nodes) => check(&nodes),
         Err(problem) => fail(expected, problem),
-    }
-}
-
-/// The only match; zero or several matches are an error.
-pub(super) fn single_match<'v>(nodes: &[&'v Value]) -> Result<&'v Value, String> {
-    match nodes {
-        [node] => Ok(node),
-        [] => Err("no match".into()),
-        _ => Err(format!(
-            "{} matches: {}",
-            nodes.len(),
-            describe_nodes(nodes)
-        )),
     }
 }
 
@@ -477,16 +425,6 @@ fn class_name(class: StatusClass) -> String {
     format!("{}xx", class_digit(class))
 }
 
-pub(super) fn header_values<'a>(response: &'a Response, name: &str) -> Vec<&'a str> {
-    let name = name.trim();
-    response
-        .headers
-        .iter()
-        .filter(|(n, _)| n.eq_ignore_ascii_case(name))
-        .map(|(_, v)| v.as_str())
-        .collect()
-}
-
 fn describe_header(values: &[&str]) -> String {
     match values {
         [] => "missing".into(),
@@ -498,14 +436,6 @@ fn describe_header(values: &[&str]) -> String {
     }
 }
 
-fn describe_nodes(nodes: &[&Value]) -> String {
-    nodes
-        .iter()
-        .map(|n| n.to_string())
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 /// The body from a little before byte offset `at`.
 fn excerpt(body: &str, at: usize) -> String {
     let start = body[..at]
@@ -515,21 +445,6 @@ fn excerpt(body: &str, at: usize) -> String {
         .map_or(0, |(i, _)| i);
     let prefix = if start > 0 { "…" } else { "" };
     cap(&format!("{prefix}{}", cap(&body[start..])))
-}
-
-pub(super) fn unknown_type(value: &Value) -> String {
-    value
-        .get("type")
-        .and_then(Value::as_str)
-        .unwrap_or("no type")
-        .to_owned()
-}
-
-pub(super) fn cap(text: &str) -> String {
-    match text.char_indices().nth(MAX_RESULT_CHARS) {
-        Some((end, _)) => format!("{}…", &text[..end]),
-        None => text.to_owned(),
-    }
 }
 
 fn result(passed: bool, expected: String, actual: String) -> CheckResult {
@@ -563,6 +478,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::test_suite::MAX_RESULT_CHARS;
 
     fn response(status: u16, headers: &[(&str, &str)], body: &[u8]) -> Response {
         Response::new(

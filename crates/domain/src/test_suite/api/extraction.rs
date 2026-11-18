@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::check::{Body, cap, header_values, json_query, single_match, unknown_type};
+use super::response_query::{Body, cap, header_values, json_query, single_match, unknown_type};
 use crate::{response::Response, variables::is_valid_name};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

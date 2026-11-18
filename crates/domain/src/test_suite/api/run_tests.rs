@@ -1,7 +1,7 @@
 use std::{
     io::{Read as _, Write as _},
     net::{SocketAddr, TcpListener, TcpStream},
-    sync::mpsc as std_mpsc,
+    sync::{Arc, mpsc as std_mpsc},
     thread,
 };
 
@@ -9,12 +9,12 @@ use futures::{StreamExt as _, executor::block_on};
 
 use super::*;
 use crate::{
-    collection::SavedRequest,
+    collection::{Collection, SavedRequest},
     http::{ClientConfig, ProxyConfig},
-    request::{Auth, KeyValue},
+    request::{Auth, KeyValue, Request},
     send_error,
     store::test_support::TempDir,
-    test_suite::ExtractSource,
+    test_suite::{ExtractSource, RequestRef},
 };
 
 fn row(key: &str, value: &str) -> KeyValue {
@@ -440,69 +440,6 @@ fn json_preview_is_pretty_printed_and_not_truncated() {
     assert_eq!(preview.body, "{\n  \"a\": 1\n}");
     assert_eq!(preview.body_format, BodyFormat::Json);
     assert!(!preview.truncated);
-}
-
-#[test]
-fn resolve_uses_the_active_environment_or_the_override_with_run_variables_on_top() {
-    let mut own = Collection::new("API");
-    own.variables = vec![row("host", "collection"), row("id", "1")];
-    let mut staging = Environment::new("Staging");
-    staging.variables = vec![row("host", "staging")];
-    let mut production = Environment::new("Production");
-    production.variables = vec![row("host", "production")];
-    let (staging_id, production_id) = (staging.id, production.id);
-    own.environments = vec![staging, production];
-    let saved = SavedRequest::new(
-        "Get",
-        Request {
-            url: "https://{{host}}/{{id}}".into(),
-            ..Request::default()
-        },
-    );
-    let reference = RequestRef {
-        collection_id: own.id,
-        request_id: saved.id,
-    };
-    own.items.push(crate::collection::Item::Request(saved));
-    let own_id = own.id;
-    let mut context = context(own);
-    let none = RunVariables::new();
-    let url = |context: &RunContext, variables: &RunVariables| {
-        let (name, request) = context.resolve(reference, variables).unwrap();
-        assert_eq!(name, "Get");
-        request.url
-    };
-
-    assert_eq!(url(&context, &none), "https://collection/1");
-    context
-        .selection
-        .set_active_environment(own_id, Some(staging_id));
-    assert_eq!(url(&context, &none), "https://staging/1");
-
-    context.environment = Some(EnvironmentOverride {
-        collection_id: own_id,
-        environment_id: Some(production_id),
-    });
-    assert_eq!(url(&context, &none), "https://production/1");
-    context.environment = Some(EnvironmentOverride {
-        collection_id: own_id,
-        environment_id: None,
-    });
-    assert_eq!(url(&context, &none), "https://collection/1");
-    context.environment = Some(EnvironmentOverride {
-        collection_id: Uuid::new_v4(),
-        environment_id: Some(production_id),
-    });
-    assert_eq!(url(&context, &none), "https://staging/1");
-
-    let run = RunVariables::from([("host".into(), "run".into())]);
-    assert_eq!(url(&context, &run), "https://run/1");
-
-    let deleted = RequestRef {
-        request_id: Uuid::new_v4(),
-        ..reference
-    };
-    assert!(context.resolve(deleted, &none).is_none());
 }
 
 fn with_options(steps: Vec<Step>, repeat: u32, delay_ms: u32) -> ApiSuite {

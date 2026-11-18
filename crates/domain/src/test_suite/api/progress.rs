@@ -6,7 +6,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{ApiSuite, DataFileError, RunEvent, RunSummary, StepResult, StepState};
+use crate::test_suite::{ApiSuite, DataFileError, RunEvent, RunSummary, StepResult, StepState};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RunPhase {

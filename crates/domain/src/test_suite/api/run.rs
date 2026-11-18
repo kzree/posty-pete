@@ -3,31 +3,22 @@
 
 use std::{
     collections::BTreeMap,
-    future::Future,
-    pin::pin,
-    sync::Arc,
     time::{Duration, Instant},
 };
 
-use futures::{
-    channel::{mpsc, oneshot},
-    future::{Either, select},
-};
+use futures::channel::{mpsc, oneshot};
 use uuid::Uuid;
 
-use super::{
-    ApiSuite, Check, CheckResult, DataFile, DataFileError, Extraction, RequestRef, Step, check_all,
-    extract_all,
-};
 use crate::{
     body_format::BodyFormat,
-    collection::Collection,
-    environment::Environment,
-    environment_selection::EnvironmentSelection,
     http,
-    request::Request,
     response::Response,
     send_error::SendError,
+    test_suite::{
+        ApiSuite, Check, CheckResult, DataFile, DataFileError, Extraction, RunContext, RunHandle,
+        Step, check_all, extract_all,
+        runner::{cancelled, until_cancelled},
+    },
     variables::{Chain, Lookup},
 };
 
@@ -43,24 +34,6 @@ pub const PREVIEW_BODY_BYTES: usize = 64 * 1024;
 pub const DELETED_REQUEST: &str = "Request was deleted";
 
 const DELETED_REQUEST_NAME: &str = "Deleted request";
-
-/// What steps resolve against, as it was when the run started.
-#[derive(Clone, Debug, Default)]
-pub struct RunContext {
-    pub collections: Vec<Arc<Collection>>,
-    pub shared: Vec<Arc<Environment>>,
-    /// Each collection's active environment.
-    pub selection: EnvironmentSelection,
-    pub environment: Option<EnvironmentOverride>,
-}
-
-/// Runs a collection's requests with `environment_id` (`None`: no
-/// environment) instead of its active environment.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct EnvironmentOverride {
-    pub collection_id: Uuid,
-    pub environment_id: Option<Uuid>,
-}
 
 /// A run ends with exactly one of `Finished`, `Cancelled` or
 /// `DataFileFailed`; no events follow it.
@@ -163,19 +136,6 @@ pub struct RunSummary {
     pub data_row: RunVariables,
 }
 
-/// Cancelling or dropping it stops the run: the request in flight is
-/// aborted and [`RunEvent::Cancelled`] is the last event, unless the run
-/// already ended with [`RunEvent::Finished`] or [`RunEvent::DataFileFailed`].
-/// `Cancelled` can come without `Started` if the data file was still
-/// loading.
-pub struct RunHandle {
-    _cancel: oneshot::Sender<()>,
-}
-
-impl RunHandle {
-    pub fn cancel(self) {}
-}
-
 /// Runs `suite`'s steps in order with `client` (the settings' client).
 pub fn spawn_api_run(
     client: reqwest::Client,
@@ -183,9 +143,9 @@ pub fn spawn_api_run(
     context: RunContext,
 ) -> (RunHandle, RunEvents) {
     let (events_tx, events) = mpsc::unbounded();
-    let (cancel_tx, cancel) = oneshot::channel();
+    let (handle, cancel) = RunHandle::new();
     http::runtime().spawn(run(client, suite, context, events_tx, cancel));
-    (RunHandle { _cancel: cancel_tx }, events)
+    (handle, events)
 }
 
 /// Runs one step on its own (even a disabled one) with `variables`, the
@@ -199,36 +159,14 @@ pub fn spawn_single_step(
     variables: RunVariables,
 ) -> (RunHandle, oneshot::Receiver<StepResult>) {
     let (result_tx, result) = oneshot::channel();
-    let (cancel_tx, mut cancel) = oneshot::channel();
+    let (handle, mut cancel) = RunHandle::new();
     http::runtime().spawn(async move {
         let step_run = run_step(&client, &context, 0, index, &step, &variables);
         if let Some(step_result) = until_cancelled(step_run, &mut cancel).await {
             let _ = result_tx.send(step_result);
         }
     });
-    (RunHandle { _cancel: cancel_tx }, result)
-}
-
-impl RunContext {
-    /// The saved request's name and what sending it from the editor would
-    /// send, with `variables` on top. `None` if it was deleted.
-    pub fn resolve(
-        &self,
-        reference: RequestRef,
-        variables: &impl Lookup,
-    ) -> Option<(&str, Request)> {
-        let (collection, saved) = reference.find(&self.collections)?;
-        let environment = match self.environment {
-            Some(o) if o.collection_id == collection.id => o.environment_id,
-            _ => self.selection.active_environment(collection),
-        };
-        let layers = collection.layers(environment, &self.shared);
-        let request = saved
-            .request
-            .clone()
-            .resolved_with_overrides(&layers, variables);
-        Some((&saved.name, request))
-    }
+    (handle, result)
 }
 
 impl StepResult {
@@ -278,22 +216,6 @@ impl RunSummary {
             StepState::Failed | StepState::Error => self.failed += 1,
             StepState::Skipped => self.skipped += 1,
         }
-    }
-}
-
-/// Whether the handle was cancelled or dropped.
-fn cancelled(cancel: &mut oneshot::Receiver<()>) -> bool {
-    !matches!(cancel.try_recv(), Ok(None))
-}
-
-/// `None` if the handle was cancelled or dropped first; `future` is dropped.
-async fn until_cancelled<F: Future>(
-    future: F,
-    cancel: &mut oneshot::Receiver<()>,
-) -> Option<F::Output> {
-    match select(pin!(future), cancel).await {
-        Either::Left((output, _)) => Some(output),
-        Either::Right(_) => None,
     }
 }
 
