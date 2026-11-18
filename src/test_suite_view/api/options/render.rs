@@ -2,20 +2,23 @@ use std::path::Path;
 
 use domain::test_suite::{ApiOptions, DataPreview};
 use gpui::{
-    AnyElement, Context, Entity, InteractiveElement, IntoElement, ParentElement, Role,
-    SharedString, StatefulInteractiveElement, Styled, div, px,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     ActiveTheme, Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
     h_flex,
-    input::{Input, InputState},
     scroll::ScrollableElement,
     v_flex,
 };
 
-use super::{OptionField, PreviewState};
-use crate::test_suite_view::{TestSuiteView, api::ApiPage};
+use super::PreviewState;
+use crate::test_suite_view::{
+    TestSuiteView,
+    api::ApiPage,
+    number_field::{NumberField, field_label, number_input, render_number_field},
+};
 
 const CELL_WIDTH: f32 = 128.;
 
@@ -43,20 +46,16 @@ impl TestSuiteView {
                     .flex_wrap()
                     .gap_x_6()
                     .gap_y_2()
-                    .child(number_field(
-                        "Repeat",
-                        "times",
-                        OptionField::Repeat,
-                        page.options.input(OptionField::Repeat),
-                        cx,
-                    ))
-                    .child(number_field(
-                        "Delay",
-                        "ms between steps",
-                        OptionField::DelayMs,
-                        page.options.input(OptionField::DelayMs),
-                        cx,
-                    ))
+                    .when_some(
+                        number_input(&page.numbers, NumberField::Repeat),
+                        |this, n| this.child(render_number_field("Repeat", "times", n, cx)),
+                    )
+                    .when_some(
+                        number_input(&page.numbers, NumberField::DelayMs),
+                        |this, n| {
+                            this.child(render_number_field("Delay", "ms between steps", n, cx))
+                        },
+                    )
                     .child(self.render_data_file(
                         options.data_file.as_deref(),
                         page.picker_error.clone(),
@@ -129,47 +128,10 @@ impl TestSuiteView {
         v_flex()
             .min_w_0()
             .gap_0p5()
-            .child(label("Data file", cx))
+            .child(field_label("Data file", cx))
             .child(div().h(px(28.)).flex().items_center().child(controls))
             .children(picker_error.map(|error| div().text_xs().text_color(danger).child(error)))
     }
-}
-
-fn label(text: &'static str, cx: &Context<TestSuiteView>) -> impl IntoElement {
-    div()
-        .text_xs()
-        .text_color(cx.theme().muted_foreground)
-        .child(text)
-}
-
-fn number_field(
-    title: &'static str,
-    unit: &'static str,
-    field: OptionField,
-    input: &Entity<InputState>,
-    cx: &Context<TestSuiteView>,
-) -> impl IntoElement {
-    let theme = cx.theme();
-    let problem = field.problem(&input.read(cx).value());
-    v_flex()
-        .gap_0p5()
-        .child(label(title, cx))
-        .child(
-            h_flex()
-                .gap_1p5()
-                .child(
-                    div()
-                        .w(px(72.))
-                        .child(Input::new(input).small().aria_label(title)),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(theme.muted_foreground)
-                        .child(unit),
-                ),
-        )
-        .children(problem.map(|text| div().text_xs().text_color(theme.danger).child(text)))
 }
 
 fn render_preview(

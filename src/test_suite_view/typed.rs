@@ -3,16 +3,37 @@
 
 use std::sync::Arc;
 
-use domain::test_suite::{self, ApiOptions, Check, Extraction, TestSuite};
+use domain::test_suite::{self, Check, Extraction, TestSuite};
 use uuid::Uuid;
 
-use super::api::fields::{same_check_shape, same_extraction_shape};
+use super::{
+    api::fields::{same_check_shape, same_extraction_shape},
+    number_field::NumberField,
+};
+
+/// The field a typed edit is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FieldKey {
+    Name,
+    Number(NumberField),
+    /// An item of step `owner`'s list, by its place there.
+    Item {
+        list: ItemList,
+        owner: Uuid,
+        index: usize,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ItemList {
+    Checks,
+    Extractions,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum TypedEdit {
     Name(String),
-    Repeat(u32),
-    DelayMs(u32),
+    Number(NumberField, Option<u32>),
     Check {
         step_id: Uuid,
         index: usize,
@@ -26,28 +47,20 @@ pub(super) enum TypedEdit {
 }
 
 impl TypedEdit {
-    fn same_field(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Name(_), Self::Name(_))
-            | (Self::Repeat(_), Self::Repeat(_))
-            | (Self::DelayMs(_), Self::DelayMs(_)) => true,
-            (
-                Self::Check { step_id, index, .. },
-                Self::Check {
-                    step_id: s,
-                    index: i,
-                    ..
-                },
-            )
-            | (
-                Self::Extraction { step_id, index, .. },
-                Self::Extraction {
-                    step_id: s,
-                    index: i,
-                    ..
-                },
-            ) => step_id == s && index == i,
-            _ => false,
+    pub(super) fn key(&self) -> FieldKey {
+        match self {
+            Self::Name(_) => FieldKey::Name,
+            Self::Number(field, _) => FieldKey::Number(*field),
+            Self::Check { step_id, index, .. } => FieldKey::Item {
+                list: ItemList::Checks,
+                owner: *step_id,
+                index: *index,
+            },
+            Self::Extraction { step_id, index, .. } => FieldKey::Item {
+                list: ItemList::Extractions,
+                owner: *step_id,
+                index: *index,
+            },
         }
     }
 
@@ -60,8 +73,9 @@ impl TypedEdit {
                 let id = suite.id;
                 test_suite::rename(std::slice::from_mut(&mut suite), id, name.clone());
             }
-            Self::Repeat(repeat) => set_option(&mut suite, |options| options.repeat = *repeat),
-            Self::DelayMs(ms) => set_option(&mut suite, |options| options.delay_ms = *ms),
+            Self::Number(field, value) => {
+                field.set(&mut suite, *value);
+            }
             Self::Check {
                 step_id,
                 index,
@@ -110,26 +124,42 @@ impl TypedEdits {
     }
 
     pub(super) fn insert(&mut self, edit: TypedEdit) {
-        self.0.retain(|e| !e.same_field(&edit));
+        let key = edit.key();
+        self.0.retain(|e| e.key() != key);
         self.0.push(edit);
+    }
+
+    pub(super) fn is_pending(&self, key: FieldKey) -> bool {
+        self.0.iter().any(|edit| edit.key() == key)
     }
 
     /// `stored` with the typed edits on top; its other fields are kept.
     pub(super) fn apply(&self, stored: Arc<TestSuite>) -> Arc<TestSuite> {
         self.0.iter().fold(stored, |suite, edit| edit.apply(suite))
     }
-}
 
-fn set_option(suite: &mut Arc<TestSuite>, f: impl FnOnce(&mut ApiOptions)) {
-    if let Some(mut options) = suite.api().map(|api| api.options.clone()) {
-        f(&mut options);
-        test_suite::set_options(suite, options);
+    /// Whether the input of `key`, whose text stands for `shown`, gets the
+    /// draft's `value` back. It keeps an unsaved edit (a typed value waiting
+    /// for its save, or text that isn't a value yet) unless `restore`.
+    pub(super) fn replaces_input<T: PartialEq>(
+        &self,
+        key: FieldKey,
+        shown: Option<T>,
+        value: &T,
+        restore: bool,
+    ) -> bool {
+        match shown {
+            Some(shown) if shown == *value => false,
+            Some(_) => restore || !self.is_pending(key),
+            None => restore,
+        }
     }
 }
+
 #[cfg(test)]
 mod tests {
     use domain::test_suite::{
-        ExtractSource,
+        ApiOptions, ExtractSource,
         test_support::{api_suite, step},
     };
 
@@ -152,9 +182,9 @@ mod tests {
         let mut typed = TypedEdits::default();
         typed.insert(TypedEdit::Name("Old".into()));
         typed.insert(TypedEdit::Name("Checkout".into()));
-        typed.insert(TypedEdit::Repeat(3));
-        typed.insert(TypedEdit::DelayMs(10));
-        typed.insert(TypedEdit::DelayMs(250));
+        typed.insert(TypedEdit::Number(NumberField::Repeat, Some(3)));
+        typed.insert(TypedEdit::Number(NumberField::DelayMs, Some(10)));
+        typed.insert(TypedEdit::Number(NumberField::DelayMs, Some(250)));
         typed.insert(TypedEdit::Check {
             step_id,
             index: 1,
@@ -218,5 +248,68 @@ mod tests {
 
         let merged = typed.apply(Arc::new(reloaded.clone()));
         assert_eq!(*merged, reloaded);
+    }
+
+    #[test]
+    fn edits_merge_by_field_key_newest_last() {
+        let (step_a, step_b) = (Uuid::new_v4(), Uuid::new_v4());
+        let check = |step_id, index, status| TypedEdit::Check {
+            step_id,
+            index,
+            check: Check::StatusEquals { status },
+        };
+        let mut typed = TypedEdits::default();
+        typed.insert(TypedEdit::Number(NumberField::Repeat, Some(2)));
+        typed.insert(check(step_a, 0, 201));
+        typed.insert(check(step_a, 1, 202));
+        typed.insert(check(step_b, 0, 203));
+        typed.insert(TypedEdit::Extraction {
+            step_id: step_a,
+            index: 0,
+            extraction: Extraction::default(),
+        });
+        typed.insert(TypedEdit::Number(NumberField::DelayMs, Some(5)));
+        typed.insert(check(step_a, 0, 204));
+        typed.insert(TypedEdit::Number(NumberField::Repeat, Some(3)));
+
+        assert_eq!(
+            typed.0,
+            [
+                check(step_a, 1, 202),
+                check(step_b, 0, 203),
+                TypedEdit::Extraction {
+                    step_id: step_a,
+                    index: 0,
+                    extraction: Extraction::default(),
+                },
+                TypedEdit::Number(NumberField::DelayMs, Some(5)),
+                check(step_a, 0, 204),
+                TypedEdit::Number(NumberField::Repeat, Some(3)),
+            ]
+        );
+        assert!(typed.is_pending(FieldKey::Number(NumberField::Repeat)));
+        assert!(!typed.is_pending(FieldKey::Name));
+        assert!(!typed.is_pending(FieldKey::Item {
+            list: ItemList::Extractions,
+            owner: step_b,
+            index: 0,
+        }));
+    }
+
+    #[test]
+    fn inputs_keep_unsaved_edits_unless_restored() {
+        let mut typed = TypedEdits::default();
+        typed.insert(TypedEdit::Number(NumberField::Repeat, Some(3)));
+        let (repeat, delay) = (
+            FieldKey::Number(NumberField::Repeat),
+            FieldKey::Number(NumberField::DelayMs),
+        );
+
+        assert!(!typed.replaces_input(delay, Some(5), &5, true));
+        assert!(typed.replaces_input(delay, Some(5), &7, false));
+        assert!(!typed.replaces_input(repeat, Some(4), &3, false));
+        assert!(typed.replaces_input(repeat, Some(4), &3, true));
+        assert!(!typed.replaces_input(delay, None, &7, false));
+        assert!(typed.replaces_input(delay, None, &7, true));
     }
 }

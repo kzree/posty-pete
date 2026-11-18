@@ -21,13 +21,15 @@ use uuid::Uuid;
 use crate::ui::auto_saved::SAVE_DELAY;
 use api::ApiPage;
 use load::LoadPage;
+use number_field::NumberInput;
 use runs::Runs;
 pub use runs::SuiteTab;
-use typed::{TypedEdit, TypedEdits};
+use typed::{FieldKey, TypedEdit, TypedEdits};
 
 mod api;
 mod header;
 mod load;
+mod number_field;
 mod request_picker;
 mod run;
 mod runs;
@@ -120,6 +122,13 @@ impl SuiteBody {
             Self::Load(_) => None,
         }
     }
+
+    fn number_inputs(&self) -> &[NumberInput] {
+        match self {
+            Self::Api(page) => &page.numbers,
+            Self::Load(_) => &[],
+        }
+    }
 }
 
 impl EventEmitter<TestSuiteViewEvent> for TestSuiteView {}
@@ -158,13 +167,6 @@ impl TestSuiteView {
         if !same {
             self.emit_pending(cx);
         }
-        let shown_name = self.draft.as_ref().filter(|_| same).map(|d| d.name.clone());
-        let shown_options = self
-            .draft
-            .as_deref()
-            .filter(|_| same)
-            .and_then(TestSuite::api)
-            .map(|api| api.options.clone());
         self.loading = matches!(shown, Shown::Loading);
         let stored = match shown {
             Shown::Suite(shown) => {
@@ -186,44 +188,41 @@ impl TestSuiteView {
         let suite_type = stored.as_ref().map(|suite| suite.suite_type());
         self.synced = stored;
         self.id = Some(id);
-        self.sync_body(suite_type, same, window, cx);
+        let rebuilt = self.sync_body(suite_type, same, window, cx);
         if !same {
             self.runs.reset();
         }
         self.request_runs(cx);
         self.sync_details(window, cx);
-        self.sync_option_inputs(shown_options, window, cx);
+        self.sync_name_input(!same, window, cx);
+        self.sync_number_inputs(!same || rebuilt, window, cx);
         self.sync_data_preview(cx);
-
-        let new_name = self.draft.as_ref().map(|d| d.name.clone());
-        let replace_input = match &shown_name {
-            None => true,
-            Some(shown) => new_name.as_ref() != Some(shown) && self.name_value(cx).trim() == shown,
-        };
-        if replace_input {
-            let value = new_name.unwrap_or_default();
-            self.name
-                .update(cx, |input, cx| input.set_value(value, window, cx));
-        }
         cx.notify();
     }
 
-    /// Gives the body the shown suite's type; a body kept for another suite
-    /// forgets that suite's state.
+    /// Gives the body the shown suite's type, true if it built a new one; a
+    /// body kept for another suite forgets that suite's state.
     fn sync_body(
         &mut self,
         suite_type: Option<SuiteType>,
         same: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         match (suite_type, &mut self.body) {
             (Some(SuiteType::Api), SuiteBody::Load(_)) => {
                 self.body = SuiteBody::Api(Box::new(ApiPage::new(window, cx)));
+                true
             }
-            (Some(SuiteType::Load), SuiteBody::Api(_)) => self.body = SuiteBody::Load(LoadPage),
-            (_, SuiteBody::Api(page)) if !same => page.reset(),
-            _ => {}
+            (Some(SuiteType::Load), SuiteBody::Api(_)) => {
+                self.body = SuiteBody::Load(LoadPage);
+                true
+            }
+            (_, SuiteBody::Api(page)) if !same => {
+                page.reset();
+                false
+            }
+            _ => false,
         }
     }
 
@@ -344,10 +343,25 @@ impl TestSuiteView {
     /// Saves the name now, putting the stored one back if it was cleared.
     fn finish_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.emit_pending(cx);
-        let Some(name) = self.draft.as_ref().map(|d| d.name.clone()) else {
-            return;
-        };
-        if self.name_value(cx).trim() != name {
+        if self.draft.is_some() {
+            self.sync_name_input(true, window, cx);
+        }
+    }
+
+    /// Shows the draft's name, by [`TypedEdits::replaces_input`].
+    fn sync_name_input(&mut self, restore: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self
+            .draft
+            .as_ref()
+            .map(|d| d.name.clone())
+            .unwrap_or_default();
+        let text = self.name_value(cx);
+        let shown = Some(text.trim()).filter(|text| !text.is_empty());
+        if text != name
+            && self
+                .typed
+                .replaces_input(FieldKey::Name, shown, &name.as_str(), restore)
+        {
             self.name
                 .update(cx, |input, cx| input.set_value(name, window, cx));
         }

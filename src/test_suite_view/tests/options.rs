@@ -7,7 +7,7 @@ use domain::{
 };
 
 use super::*;
-use crate::test_suite_view::api::options::{OptionField, PreviewState};
+use crate::test_suite_view::{api::options::PreviewState, number_field::NumberField};
 
 fn options(suite: &TestSuite) -> &ApiOptions {
     let api = suite.api().unwrap();
@@ -16,10 +16,10 @@ fn options(suite: &TestSuite) -> &ApiOptions {
 
 fn option_input(
     view: &Entity<TestSuiteView>,
-    field: OptionField,
+    field: NumberField,
     cx: &mut VisualTestContext,
 ) -> Entity<InputState> {
-    view.read_with(cx, |view, _| view.option_input(field).unwrap())
+    view.read_with(cx, |view, _| view.number_input(field).unwrap())
 }
 
 fn input_text(input: &Entity<InputState>, cx: &mut VisualTestContext) -> String {
@@ -36,8 +36,8 @@ fn repeat_and_delay_save_after_typing_pauses(cx: &mut TestAppContext) {
     let suite = api_suite(Some(f.collection.id), Vec::new());
     let (view, events, cx) = open(&f, &suite, cx);
     let (repeat, delay) = (
-        option_input(&view, OptionField::Repeat, cx),
-        option_input(&view, OptionField::DelayMs, cx),
+        option_input(&view, NumberField::Repeat, cx),
+        option_input(&view, NumberField::DelayMs, cx),
     );
     assert_eq!(input_text(&repeat, cx), "1");
     assert_eq!(input_text(&delay, cx), "0");
@@ -60,7 +60,7 @@ fn repeat_and_delay_save_after_typing_pauses(cx: &mut TestAppContext) {
     cx.executor().advance_clock(SAVE_DELAY);
     cx.run_until_parked();
     assert_eq!(events.borrow().len(), 1);
-    view.update_in(cx, |view, window, cx| view.finish_options(window, cx));
+    view.update_in(cx, |view, window, cx| view.finish_numbers(window, cx));
     assert_eq!(input_text(&repeat, cx), "3");
 }
 
@@ -69,8 +69,8 @@ fn a_reload_while_typing_keeps_the_typed_option(cx: &mut TestAppContext) {
     let f = fixture();
     let suite = api_suite(Some(f.collection.id), Vec::new());
     let (view, events, cx) = open(&f, &suite, cx);
-    let repeat = option_input(&view, OptionField::Repeat, cx);
-    let delay = option_input(&view, OptionField::DelayMs, cx);
+    let repeat = option_input(&view, NumberField::Repeat, cx);
+    let delay = option_input(&view, NumberField::DelayMs, cx);
     type_into(&repeat, "5", cx);
 
     let mut stored = suite.clone();
@@ -94,6 +94,31 @@ fn a_reload_while_typing_keeps_the_typed_option(cx: &mut TestAppContext) {
             data_file: Some("missing.csv".into()),
         }
     );
+}
+
+#[gpui::test]
+fn a_reload_keeps_text_that_isnt_a_value_yet(cx: &mut TestAppContext) {
+    let f = fixture();
+    let suite = api_suite(Some(f.collection.id), Vec::new());
+    let (view, _, cx) = open(&f, &suite, cx);
+    let repeat = option_input(&view, NumberField::Repeat, cx);
+    let name = view.read_with(cx, |view, _| view.name.clone());
+    type_into(&repeat, "", cx);
+    type_into(&name, " ", cx);
+
+    let mut stored = suite.clone();
+    stored.name = "Renamed".into();
+    let api = stored.api_mut().unwrap();
+    api.options.repeat = 4;
+    let shown = shown(&f, &stored, None);
+    view.update_in(cx, |view, window, cx| {
+        view.show(stored.id, shown, window, cx)
+    });
+    assert_eq!(input_text(&repeat, cx), "");
+    assert_eq!(input_text(&name, cx), " ");
+
+    view.update_in(cx, |view, window, cx| view.finish_numbers(window, cx));
+    assert_eq!(input_text(&repeat, cx), "4");
 }
 
 #[gpui::test]

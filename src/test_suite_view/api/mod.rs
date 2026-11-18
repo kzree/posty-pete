@@ -11,8 +11,11 @@ use gpui::{
 use gpui_component::{ActiveTheme, v_flex};
 use uuid::Uuid;
 
-use super::{SuiteTab, TestSuiteView};
-use options::{DataFilePreview, OptionInputs};
+use super::{
+    SuiteTab, TestSuiteView,
+    number_field::{NumberField, NumberInput},
+};
+use options::DataFilePreview;
 use step_details::StepDetails;
 use step_result::ResultPane;
 
@@ -29,7 +32,8 @@ pub(super) struct ApiPage {
     selected_step: Option<Uuid>,
     /// The inputs of the selected step's checks and extractions.
     details: Option<StepDetails>,
-    options: OptionInputs,
+    /// Repeat and delay.
+    pub(super) numbers: Vec<NumberInput>,
     /// The preview of the draft's data file.
     data_preview: Option<DataFilePreview>,
     /// Why the file picker didn't open.
@@ -49,7 +53,9 @@ impl ApiPage {
         Self {
             selected_step: None,
             details: None,
-            options: OptionInputs::new(window, cx),
+            numbers: [NumberField::Repeat, NumberField::DelayMs]
+                .map(|field| NumberInput::new(field, window, cx))
+                .into(),
             data_preview: None,
             picker_error: None,
             run: None,
