@@ -102,6 +102,9 @@ impl Workspace {
             TestSuiteViewEvent::Run => self.run_shown_suite(window, cx),
             TestSuiteViewEvent::Stop => self.stop_shown_suite(),
             TestSuiteViewEvent::RunStep(step_id) => self.run_single_step(*step_id, window, cx),
+            TestSuiteViewEvent::ShowIteration(iteration) => {
+                self.keep_shown_iteration_previews(*iteration, cx)
+            }
             TestSuiteViewEvent::LoadRuns => self.load_test_runs(cx),
             TestSuiteViewEvent::OpenRun(id) => self.open_test_run(*id, cx),
         }

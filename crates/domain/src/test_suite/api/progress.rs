@@ -9,6 +9,10 @@ use crate::test_suite::{
     ApiSuite, DataFileError, RunEvent, RunSummary, StepResult, StepState, Tally,
 };
 
+/// How many of the latest iterations keep their results' response headers
+/// and body; older ones keep the rest of each result.
+pub const PREVIEW_ITERATIONS: usize = 5;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RunPhase {
     Running,
@@ -42,6 +46,10 @@ pub struct RunProgress {
     running: Option<(usize, Uuid)>,
     /// By iteration, shared so a clone stays cheap as results pile up.
     results: Vec<Arc<HashMap<Uuid, Arc<StepResult>>>>,
+    /// The latest iteration with a result.
+    newest: usize,
+    /// An older iteration that keeps its responses, being looked at.
+    pinned: Option<usize>,
     summary: Option<RunSummary>,
 }
 
@@ -55,6 +63,8 @@ impl RunProgress {
             iteration: 0,
             running: None,
             results: Vec::new(),
+            newest: 0,
+            pinned: None,
             summary: None,
         }
     }
@@ -74,12 +84,45 @@ impl RunProgress {
                 if self.running == Some((result.iteration, result.step_id)) {
                     self.running = None;
                 }
-                if let Some(results) = self.results.get_mut(result.iteration) {
+                let iteration = result.iteration;
+                if let Some(results) = self.results.get_mut(iteration) {
                     Arc::make_mut(results).insert(result.step_id, Arc::new(result));
+                    self.newest = self.newest.max(iteration);
+                    if let Some(old) = iteration.checked_sub(PREVIEW_ITERATIONS) {
+                        self.drop_previews(old);
+                    }
                 }
             }
             RunEvent::Finished(summary) => self.end(RunPhase::Finished, summary),
             RunEvent::Cancelled(summary) => self.end(RunPhase::Cancelled, summary),
+        }
+    }
+
+    /// Keeps the responses of `iteration` (while it still has them) besides
+    /// the latest [`PREVIEW_ITERATIONS`]; `None` keeps only the latest.
+    pub fn keep_previews_of(&mut self, iteration: Option<usize>) {
+        let Some(old) = std::mem::replace(&mut self.pinned, iteration) else {
+            return;
+        };
+        if Some(old) != iteration && old + PREVIEW_ITERATIONS <= self.newest {
+            self.drop_previews(old);
+        }
+    }
+
+    fn drop_previews(&mut self, iteration: usize) {
+        if self.pinned == Some(iteration) {
+            return;
+        }
+        let Some(results) = self.results.get_mut(iteration) else {
+            return;
+        };
+        if !results.values().any(|result| result.has_response_content()) {
+            return;
+        }
+        for result in Arc::make_mut(results).values_mut() {
+            if result.has_response_content() {
+                *result = Arc::new(result.without_response_content());
+            }
         }
     }
 
@@ -172,7 +215,10 @@ mod tests {
     use super::*;
     use crate::test_suite::{
         Step,
-        test_support::{STEP_ELAPSED, api_steps, run_summary, step_finished, steps, tally},
+        test_support::{
+            STEP_ELAPSED, api_steps, json_response, run_summary, step_finished, step_result_at,
+            steps, tally,
+        },
     };
 
     fn started(iteration: usize, index: usize, step: &Step) -> RunEvent {
@@ -281,6 +327,96 @@ mod tests {
         );
         assert!(!failed.is_running());
         assert_eq!(failed.tally(), Tally::default());
+    }
+
+    /// A run of `suite` with `iterations` iterations, the first `ran` of
+    /// them done with every step answered with a JSON body.
+    fn run_with_responses(suite: &ApiSuite, iterations: usize, ran: usize) -> RunProgress {
+        let mut progress = RunProgress::new(suite);
+        progress.apply(RunEvent::Started {
+            steps: suite.steps.len(),
+            iterations,
+        });
+        for iteration in 0..ran {
+            run_iteration(&mut progress, suite, iteration);
+        }
+        progress
+    }
+
+    fn run_iteration(progress: &mut RunProgress, suite: &ApiSuite, iteration: usize) {
+        progress.apply(RunEvent::IterationStarted {
+            iteration,
+            row: Some(iteration),
+        });
+        for (index, step) in suite.steps.iter().enumerate() {
+            let mut result = step_result_at(iteration, index, step, StepState::Passed);
+            result.response = Some(json_response("{}"));
+            progress.apply(RunEvent::StepFinished(result));
+        }
+    }
+
+    fn iterations_with_previews(progress: &RunProgress) -> Vec<usize> {
+        (0..progress.iterations())
+            .filter(|&iteration| {
+                progress.step_ids().iter().all(|id| {
+                    progress
+                        .result(iteration, *id)
+                        .is_some_and(|result| result.has_response_content())
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn only_the_latest_iterations_keep_response_previews() {
+        let suite = api_steps(steps(2));
+        let progress = run_with_responses(&suite, 20, 20);
+
+        assert_eq!(
+            iterations_with_previews(&progress),
+            (20 - PREVIEW_ITERATIONS..20).collect::<Vec<_>>()
+        );
+        let old = progress.result(0, suite.steps[1].id).unwrap();
+        let response = old.response.as_ref().unwrap();
+        assert!(response.dropped);
+        assert_eq!(
+            (response.status, response.status_text.as_str()),
+            (200, "200 OK")
+        );
+        assert!(response.body.is_empty() && response.headers.is_empty());
+        assert_eq!(old.state, StepState::Passed);
+        assert_eq!(progress.tally().passed, 40);
+    }
+
+    #[test]
+    fn a_pinned_iteration_keeps_its_previews_until_unpinned() {
+        let suite = api_steps(steps(1));
+        let mut progress = run_with_responses(&suite, 10, 3);
+        progress.keep_previews_of(Some(1));
+        for iteration in 3..10 {
+            run_iteration(&mut progress, &suite, iteration);
+        }
+        assert_eq!(iterations_with_previews(&progress), [1, 5, 6, 7, 8, 9]);
+
+        progress.keep_previews_of(Some(8));
+        assert_eq!(iterations_with_previews(&progress), [5, 6, 7, 8, 9]);
+
+        progress.keep_previews_of(None);
+        progress.apply(RunEvent::Finished(run_summary(10, 0, 0)));
+        assert_eq!(iterations_with_previews(&progress), [5, 6, 7, 8, 9]);
+    }
+
+    #[test]
+    fn previews_dropped_while_shared_leave_the_shared_copy_alone() {
+        let suite = api_steps(steps(1));
+        let step = &suite.steps[0];
+        let mut progress = run_with_responses(&suite, PREVIEW_ITERATIONS + 1, 1);
+        let shared = progress.clone();
+        for iteration in 1..=PREVIEW_ITERATIONS {
+            run_iteration(&mut progress, &suite, iteration);
+        }
+        assert!(!progress.result(0, step.id).unwrap().has_response_content());
+        assert!(shared.result(0, step.id).unwrap().has_response_content());
     }
 
     #[test]

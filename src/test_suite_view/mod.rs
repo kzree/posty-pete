@@ -53,6 +53,9 @@ pub enum TestSuiteViewEvent {
     Stop,
     /// Run this step of the suite shown on its own.
     RunStep(Uuid),
+    /// The run iteration shown, so its responses are kept; `None` follows
+    /// the latest.
+    ShowIteration(Option<usize>),
     /// Load the saved runs of the suite shown, for [`TestSuiteView::set_runs`].
     LoadRuns,
     /// Load this saved run, for [`TestSuiteView::set_past_run`].

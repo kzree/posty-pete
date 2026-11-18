@@ -340,6 +340,7 @@ mod tests {
             body: "body".into(),
             body_format: BodyFormat::Text,
             truncated: false,
+            dropped: false,
         });
         let mut second = step_result_at(0, 1, b, StepState::Error);
         second.error = Some(SendError::new("connection refused"));

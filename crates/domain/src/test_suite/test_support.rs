@@ -116,6 +116,7 @@ pub fn json_response(body: &str) -> ResponsePreview {
         body: body.into(),
         body_format: BodyFormat::Json,
         truncated: false,
+        dropped: false,
     }
 }
 

@@ -124,6 +124,9 @@ pub struct ResponsePreview {
     pub body: String,
     pub body_format: BodyFormat,
     pub truncated: bool,
+    /// The headers and body were let go to bound a long run's memory; the
+    /// status is kept.
+    pub dropped: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -416,7 +419,41 @@ impl ResponsePreview {
             body,
             body_format: response.body_format(),
             truncated,
+            dropped: false,
         }
+    }
+}
+
+impl StepResult {
+    /// The result with its response's headers and body dropped.
+    pub fn without_response_content(&self) -> Self {
+        Self {
+            iteration: self.iteration,
+            index: self.index,
+            step_id: self.step_id,
+            name: self.name.clone(),
+            state: self.state,
+            elapsed: self.elapsed,
+            checks: self.checks.clone(),
+            extracted: self.extracted.clone(),
+            error: self.error.clone(),
+            response: self.response.as_ref().map(|response| ResponsePreview {
+                status: response.status,
+                status_text: response.status_text.clone(),
+                headers: Vec::new(),
+                body: String::new(),
+                body_format: response.body_format,
+                truncated: false,
+                dropped: true,
+            }),
+        }
+    }
+
+    /// Whether the response's headers and body are still held.
+    pub fn has_response_content(&self) -> bool {
+        self.response
+            .as_ref()
+            .is_some_and(|response| !response.dropped)
     }
 }
 

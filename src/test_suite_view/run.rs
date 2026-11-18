@@ -59,8 +59,9 @@ impl TestSuiteView {
         let Some(run) = &self.run else {
             return;
         };
-        if iteration < run.iterations() {
+        if iteration < run.iterations() && self.shown_iteration != Some(iteration) {
             self.shown_iteration = Some(iteration);
+            cx.emit(TestSuiteViewEvent::ShowIteration(Some(iteration)));
             cx.notify();
         }
     }

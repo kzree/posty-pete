@@ -170,6 +170,24 @@ impl Workspace {
         }
     }
 
+    /// Keeps the responses of the run iteration the suite page shows.
+    pub(super) fn keep_shown_iteration_previews(
+        &mut self,
+        iteration: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(run) = self
+            .test_suite_view
+            .read(cx)
+            .id()
+            .and_then(|id| self.test_runs.runs.get_mut(&id))
+        else {
+            return;
+        };
+        Arc::make_mut(&mut run.progress).keep_previews_of(iteration);
+        self.sync_test_run(cx);
+    }
+
     /// Hands the suite page its suite's run and steps run on their own.
     pub(super) fn sync_test_run(&mut self, cx: &mut Context<Self>) {
         let id = self.test_suite_view.read(cx).id();

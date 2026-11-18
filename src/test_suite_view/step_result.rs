@@ -1,6 +1,6 @@
 use std::{collections::HashMap, sync::Arc};
 
-use domain::test_suite::{StepProgress, StepResult, StepState, duration_text};
+use domain::test_suite::{PREVIEW_ITERATIONS, StepProgress, StepResult, StepState, duration_text};
 use gpui::{AppContext as _, Context, Entity, SharedString, Window};
 use gpui_component::input::EditorState;
 use uuid::Uuid;
@@ -157,6 +157,20 @@ fn shown_text(text: &str) -> String {
     }
 }
 
+/// Why a run result has no body or headers to show, if they were dropped.
+pub(super) fn dropped_response_note(result: &StepResult) -> Option<String> {
+    result
+        .response
+        .as_ref()
+        .is_some_and(|response| response.dropped)
+        .then(|| {
+            format!(
+                "Response not kept: only the latest {PREVIEW_ITERATIONS} iterations keep their \
+                 body and headers."
+            )
+        })
+}
+
 pub(super) fn result_rows(result: &StepResult) -> ResultRows {
     let headline = match result.state {
         StepState::Skipped => "Skipped: the step is turned off".to_owned(),
@@ -289,7 +303,7 @@ impl TestSuiteView {
             .selected_step
             .and_then(|id| self.shown_result(id))
             .and_then(|shown| shown.result().cloned())
-            .filter(|result| result.response.is_some());
+            .filter(|result| result.has_response_content());
         let same = match (&shown, &self.result.body_of) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (None, None) => true,
@@ -320,7 +334,7 @@ mod tests {
         send_error::SendError,
         test_suite::{
             CheckOutcome, CheckResult, ExtractedValue,
-            test_support::{step, step_result},
+            test_support::{json_response, step, step_result},
         },
     };
 
@@ -447,6 +461,21 @@ mod tests {
         assert_eq!(
             summary(vec![fail(), fail(), pass()]).as_deref(),
             Some("2 of 3 checks failed")
+        );
+    }
+
+    #[test]
+    fn a_dropped_response_says_so() {
+        let mut kept = result(StepState::Passed);
+        kept.response = Some(json_response("{}"));
+        assert_eq!(dropped_response_note(&kept), None);
+        assert_eq!(dropped_response_note(&result(StepState::Error)), None);
+
+        let dropped = kept.without_response_content();
+        assert!(
+            dropped_response_note(&dropped)
+                .unwrap()
+                .starts_with("Response not kept")
         );
     }
 }

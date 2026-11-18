@@ -11,7 +11,8 @@ use gpui_component::{
 use uuid::Uuid;
 
 use super::{
-    CheckRow, DetailsTab, ExtractionRow, ResponseTab, ResultRows, ShownResult, result_rows,
+    CheckRow, DetailsTab, ExtractionRow, ResponseTab, ResultRows, ShownResult,
+    dropped_response_note, result_rows,
 };
 use crate::{
     test_suite_view::{TestSuiteView, run::state_look},
@@ -113,12 +114,16 @@ impl TestSuiteView {
             .as_ref()
             .map(|response| (response.status, response.status_text.clone().into()));
         let outcome = result_outcome(&result, source, status, cx);
-        let Some(response) = result.response.as_ref() else {
+        let Some(response) = result.response.as_ref().filter(|r| !r.dropped) else {
             return v_flex()
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scrollbar()
                 .child(outcome)
+                .children(
+                    dropped_response_note(&result)
+                        .map(|note| div().px_4().pb_3().text_sm().text_color(muted).child(note)),
+                )
                 .into_any_element();
         };
         v_flex()

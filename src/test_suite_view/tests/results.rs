@@ -1,6 +1,6 @@
 use domain::test_suite::{
-    RunEvent, StepProgress, StepResult, StepState,
-    test_support::{STEP_ELAPSED, json_response, step_result},
+    PREVIEW_ITERATIONS, RunEvent, StepProgress, StepResult, StepState,
+    test_support::{STEP_ELAPSED, json_response, step_result, step_result_at},
 };
 
 use super::*;
@@ -129,6 +129,54 @@ fn a_step_run_alone_shows_over_the_runs_result(cx: &mut TestAppContext) {
     view.update(cx, |view, cx| view.set_run(None, cx));
     assert!(view.read_with(cx, |view, _| view.shown_result(step.id).is_none()));
     assert_eq!(shown_body(&view, cx), "");
+}
+
+#[gpui::test]
+fn older_iterations_show_no_body_once_dropped(cx: &mut TestAppContext) {
+    let f = fixture();
+    let suite = api_suite(None, vec![Step::new(f.health)]);
+    let api = suite.api().unwrap();
+    let step = api.steps[0].clone();
+    let (view, _, cx) = open(&f, &suite, cx);
+    let shown = Rc::new(RefCell::new(Vec::new()));
+    let sink = shown.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event: &TestSuiteViewEvent, _| {
+            if let TestSuiteViewEvent::ShowIteration(iteration) = event {
+                sink.borrow_mut().push(*iteration);
+            }
+        })
+        .detach()
+    });
+    view.update_in(cx, |view, window, cx| {
+        view.select_step(Some(step.id), window, cx)
+    });
+    let iterations = PREVIEW_ITERATIONS + 1;
+    let mut progress = RunProgress::new(api);
+    progress.apply(RunEvent::Started {
+        steps: 1,
+        iterations,
+    });
+    for iteration in 0..iterations {
+        progress.apply(RunEvent::IterationStarted {
+            iteration,
+            row: Some(iteration),
+        });
+        let mut result = step_result_at(iteration, 0, &step, StepState::Passed);
+        result.response = Some(json_response(&format!("{{\"n\":{iteration}}}")));
+        progress.apply(RunEvent::StepFinished(result));
+    }
+    view.update(cx, |view, cx| view.set_run(Some(Arc::new(progress)), cx));
+    assert_eq!(
+        shown_body(&view, cx),
+        format!(r#"{{"n":{}}}"#, iterations - 1)
+    );
+
+    view.update(cx, |view, cx| view.show_iteration(0, cx));
+    assert_eq!(shown_body(&view, cx), "");
+    let result = view.read_with(cx, |view, _| view.shown_result(step.id).unwrap());
+    assert!(result.result().unwrap().response.as_ref().unwrap().dropped);
+    assert_eq!(*shown.borrow(), [Some(0)]);
 }
 
 #[gpui::test]
