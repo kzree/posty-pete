@@ -9,10 +9,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    CheckOutcome, CheckResult, ExtractedValue, RunPhase, RunProgress, StepResult, StepState,
-    SuiteType, Tally, api::response_query::cap,
+    CheckOutcome, CheckResult, ExtractedValue, ResponsePreview, RunPhase, RunProgress, StepResult,
+    StepState, SuiteType, Tally, api::response_query::cap,
 };
-use crate::send_error::SendError;
+use crate::{body_format::BodyFormat, send_error::SendError};
 
 /// Iterations past this keep only their counts, so a large data file
 /// doesn't make a huge row.
@@ -138,7 +138,7 @@ impl TestRunRecord {
             RunPhase::Finished if progress.tally().failed > 0 => (RunOutcome::Failed, None),
             RunPhase::Finished => (RunOutcome::Passed, None),
             RunPhase::Cancelled => (RunOutcome::Cancelled, None),
-            RunPhase::DataFileFailed(error) => (RunOutcome::Error, Some(error.to_string())),
+            RunPhase::DataFileFailed(error) => (RunOutcome::Error, Some(error.clone())),
         };
         let step_ids = progress.step_ids().to_vec();
         let results = (0..progress.iterations().min(MAX_STORED_ITERATIONS))
@@ -193,7 +193,8 @@ impl StoredStepResult {
         }
     }
 
-    /// The result without its response, for showing a past run.
+    /// The result for showing a past run: its response keeps only the
+    /// status, like a live result whose headers and body were dropped.
     pub fn to_step_result(&self, iteration: usize) -> StepResult {
         StepResult {
             iteration,
@@ -205,7 +206,17 @@ impl StoredStepResult {
             checks: self.checks.clone(),
             extracted: self.extracted.clone(),
             error: self.error.clone(),
-            response: None,
+            response: self
+                .status_label()
+                .map(|(status, status_text)| ResponsePreview {
+                    status,
+                    status_text,
+                    headers: Vec::new(),
+                    body: String::new(),
+                    body_format: BodyFormat::Text,
+                    truncated: false,
+                    dropped: true,
+                }),
         }
     }
 
@@ -247,14 +258,10 @@ fn millis(duration: Duration) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        body_format::BodyFormat,
-        test_suite::{
-            DataFileError, MAX_RESULT_CHARS, ResponsePreview, RunEvent, RunSummary,
-            test_support::{
-                API_RUN_RECORD_V1, api_steps, run_summary, step_result_at, steps, stored_result,
-                tally,
-            },
+    use crate::test_suite::{
+        DataFileError, MAX_RESULT_CHARS, RunEvent, RunSummary,
+        test_support::{
+            API_RUN_RECORD_V1, api_steps, run_summary, step_result_at, steps, stored_result, tally,
         },
     };
 
@@ -371,8 +378,15 @@ mod tests {
 
         let restored = stored[0].to_step_result(0);
         assert_eq!(restored.checks, first.checks);
-        assert!(restored.response.is_none());
-        assert_eq!(stored[1].to_step_result(0).error, second.error);
+        let response = restored.response.unwrap();
+        assert_eq!(
+            (response.status, response.status_text.as_str()),
+            (500, "Internal Server Error")
+        );
+        assert!(response.dropped && response.headers.is_empty() && response.body.is_empty());
+        let errored = stored[1].to_step_result(0);
+        assert_eq!(errored.error, second.error);
+        assert!(errored.response.is_none());
     }
 
     #[test]

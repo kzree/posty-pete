@@ -6,7 +6,7 @@ use domain::{
     test_suite::{self, ReferenceProblem, RequestRef, TestSuite},
 };
 use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _,
 };
 use gpui_component::{
@@ -18,12 +18,13 @@ use gpui_component::{
 };
 use uuid::Uuid;
 
-use super::ApiPage;
+use super::{ApiPage, run::ShownRun};
 use crate::test_suite_view::{
     TestSuiteView,
     request_picker::{PickerText, RequestItem, open_request_picker, request_items},
 };
 use crate::ui::rename_dialog::open_rename_dialog;
+pub(super) use row::render_past_row;
 use row::render_row;
 
 mod row;
@@ -244,27 +245,67 @@ impl TestSuiteView {
     ) -> impl IntoElement {
         let rows = step_rows(suite, &self.collections);
         let can_add = !self.pickable_requests().is_empty();
-        let muted = cx.theme().muted_foreground;
         let view = cx.weak_entity();
         let count = rows.len();
-        let selected = page.selected_step;
+        let run = page.shown_run();
+        let rows = rows
+            .into_iter()
+            .enumerate()
+            .map(|(index, row)| {
+                let selected = page.selected_step == Some(row.id);
+                let progress = run.progress(row.id);
+                render_row(index, count, row, selected, progress, &view, cx)
+            })
+            .collect();
+        let actions = [
+            Button::new("test-suite-generate-steps")
+                .ghost()
+                .small()
+                .label("Generate steps…")
+                .disabled(!can_add)
+                .when(!can_add, |this| this.tooltip(no_requests_hint(suite)))
+                .on_click(cx.listener(|this, _, window, cx| this.open_generate_dialog(window, cx))),
+            Button::new("test-suite-add-step")
+                .outline()
+                .small()
+                .icon(IconName::Plus)
+                .label("Add step")
+                .disabled(!can_add)
+                .when(!can_add, |this| this.tooltip(no_requests_hint(suite)))
+                .on_click(cx.listener(|this, _, window, cx| this.pick_new_step(window, cx))),
+        ];
+        self.render_steps_list(
+            run,
+            rows,
+            actions.map(IntoElement::into_any_element).into(),
+            "No steps yet. Each step sends a saved request and checks its response.",
+            cx,
+        )
+    }
+
+    /// The steps heading with the iteration switcher and `actions`, above
+    /// `rows`, or `empty` without any.
+    pub(in crate::test_suite_view) fn render_steps_list(
+        &self,
+        run: ShownRun,
+        rows: Vec<AnyElement>,
+        actions: Vec<AnyElement>,
+        empty: &'static str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let list = if rows.is_empty() {
             div()
                 .py_2()
                 .text_sm()
-                .text_color(muted)
-                .child("No steps yet. Each step sends a saved request and checks its response.")
+                .text_color(cx.theme().muted_foreground)
+                .child(empty)
                 .into_any_element()
         } else {
             v_flex()
                 .id("test-suite-steps")
                 .role(Role::List)
                 .aria_label("Steps")
-                .children(rows.into_iter().enumerate().map(|(index, row)| {
-                    let is_selected = selected == Some(row.id);
-                    let progress = self.step_progress(row.id);
-                    render_row(index, count, row, is_selected, progress, &view, cx)
-                }))
+                .children(rows)
                 .into_any_element()
         };
         v_flex()
@@ -286,33 +327,12 @@ impl TestSuiteView {
                             .font_semibold()
                             .child("Steps"),
                     )
-                    .children(self.render_iteration_switcher(cx))
+                    .children(run.switcher(cx))
                     .child(div().flex_1())
-                    .child(
-                        Button::new("test-suite-generate-steps")
-                            .ghost()
-                            .small()
-                            .label("Generate steps…")
-                            .disabled(!can_add)
-                            .when(!can_add, |this| this.tooltip(no_requests_hint(suite)))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_generate_dialog(window, cx)
-                            })),
-                    )
-                    .child(
-                        Button::new("test-suite-add-step")
-                            .outline()
-                            .small()
-                            .icon(IconName::Plus)
-                            .label("Add step")
-                            .disabled(!can_add)
-                            .when(!can_add, |this| this.tooltip(no_requests_hint(suite)))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.pick_new_step(window, cx)),
-                            ),
-                    ),
+                    .children(actions),
             )
             .child(div().flex_1().min_h_0().overflow_y_scrollbar().child(list))
+            .into_any_element()
     }
 }
 

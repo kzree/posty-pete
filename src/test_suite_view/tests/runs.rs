@@ -5,7 +5,10 @@ use domain::test_suite::{
 };
 
 use super::*;
-use crate::test_suite_view::runs::{Listing, PastRun, api_record};
+use crate::test_suite_view::{
+    api::past_run::PastStep,
+    runs::{Listing, PastRun},
+};
 
 #[derive(Debug, PartialEq)]
 enum Seen {
@@ -61,6 +64,15 @@ fn run_record(suite: &TestSuite) -> TestRunRecord {
         stored_result(second, "Ping", StepState::Failed),
     ];
     api_run_record(suite.id, started_at(), vec![first, second], vec![results])
+}
+
+/// The opened run's steps and the one whose result shows.
+fn past_steps(view: &TestSuiteView) -> (Vec<PastStep>, Option<Uuid>) {
+    let opened = view.runs.opened.as_ref().expect("a run should be open");
+    let PastRun::Loaded(loaded) = &opened.run else {
+        panic!("the run should be loaded");
+    };
+    view.past_steps(opened, &loaded.progress)
 }
 
 fn opened_run(view: &Entity<TestSuiteView>, cx: &mut VisualTestContext) -> Option<i64> {
@@ -126,22 +138,13 @@ fn a_past_run_shows_its_steps_and_results(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     view.read_with(cx, |view, _| {
-        let Some(PastRun::Loaded(record)) = view.runs.opened.as_ref().map(|o| &o.run) else {
-            panic!("the run should be loaded");
-        };
-        let rows = view.past_step_rows(api_record(record), 0);
+        let (steps, shown) = past_steps(view);
         assert_eq!(
-            rows.iter().map(|r| r.name.as_ref()).collect::<Vec<_>>(),
+            steps.iter().map(|s| s.name.as_ref()).collect::<Vec<_>>(),
             ["Health then", "Ping"]
         );
-        assert_eq!(
-            rows[1].progress,
-            StepProgress::Done {
-                state: StepState::Failed,
-                elapsed: STEP_ELAPSED,
-            }
-        );
-        assert_eq!(view.shown_past_step(&rows), Some(second));
+        assert_eq!(steps[1].progress, Some(done(StepState::Failed)));
+        assert_eq!(shown, Some(second));
     });
 
     view.update(cx, |view, cx| {
@@ -151,12 +154,60 @@ fn a_past_run_shows_its_steps_and_results(cx: &mut TestAppContext) {
     cx.run_until_parked();
     view.read_with(cx, |view, _| {
         let opened = view.runs.opened.as_ref().unwrap();
-        assert_eq!(opened.selected_step, Some(first));
         assert_eq!(opened.iteration, 0, "the second iteration wasn't kept");
+        assert_eq!(past_steps(view).1, Some(first));
     });
 
     view.update(cx, |view, cx| view.close_run(cx));
     assert_eq!(opened_run(&view, cx), None);
+}
+
+#[gpui::test]
+fn a_past_run_lists_its_steps_as_recorded(cx: &mut TestAppContext) {
+    let f = fixture();
+    let suite = api_suite(None, vec![Step::new(f.health), Step::new(f.ping)]);
+    let api = suite.api().unwrap();
+    let (kept, not_reached, removed) = (api.steps[0].id, api.steps[1].id, Uuid::new_v4());
+    let results = vec![
+        stored_result(removed, "Login", StepState::Passed),
+        stored_result(kept, "Health", StepState::Error),
+    ];
+    let mut record = api_run_record(
+        suite.id,
+        started_at(),
+        vec![removed, kept, not_reached],
+        vec![results],
+    );
+    record.outcome = RunOutcome::Cancelled;
+    let (view, _, cx) = open(&f, &suite, cx);
+    view.update(cx, |view, cx| {
+        view.show_tab(SuiteTab::Runs, cx);
+        view.open_run(3, cx);
+        view.set_past_run(3, Ok(Some(record)), cx);
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        let (steps, shown) = past_steps(view);
+        assert_eq!(
+            steps
+                .iter()
+                .map(|s| (s.name.as_ref(), s.progress))
+                .collect::<Vec<_>>(),
+            [
+                ("Login", Some(done(StepState::Passed))),
+                ("Health", Some(done(StepState::Error))),
+                ("Ping", Some(StepProgress::NotRun)),
+            ]
+        );
+        assert_eq!(shown, Some(kept));
+    });
+}
+
+fn done(state: StepState) -> StepProgress {
+    StepProgress::Done {
+        state,
+        elapsed: STEP_ELAPSED,
+    }
 }
 
 #[gpui::test]

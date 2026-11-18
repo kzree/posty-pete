@@ -1,9 +1,7 @@
-use std::{sync::Arc, time::Duration};
-
-use domain::test_suite::{RunOutcome, StepProgress, TestRunListing, TestRunRecord, duration_text};
+use domain::test_suite::{RunOutcome, RunRecordSummary, TestRunListing};
 use gpui::{
-    AnyElement, App, Context, Hsla, InteractiveElement, IntoElement, ParentElement, Role,
-    SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
+    StatefulInteractiveElement, Styled, div, px,
 };
 use gpui_component::{
     ActiveTheme, Icon, IconName, Sizable, StyledExt,
@@ -15,16 +13,12 @@ use gpui_component::{
 };
 
 use super::{
-    Listing, OpenedRun, PastRun, PastStepRow, SuiteTab, api_record, kept_iterations_note,
-    listing_duration, outcome_word, started_label_now,
+    Listing, LoadedRun, OpenedRun, PastRun, SuiteTab, listing_duration, outcome_look, outcome_word,
+    started_label_now,
 };
 use crate::{
     settings::AppSettings,
-    test_suite_view::{
-        TestSuiteView,
-        api::step_result::{ShownResult, render::result_outcome},
-        run::{iteration_switcher, step_status, summary_bar, tally_text},
-    },
+    test_suite_view::{TestSuiteView, run::tally_text},
 };
 
 impl TestSuiteView {
@@ -91,6 +85,21 @@ impl TestSuiteView {
             .into_any_element()
     }
 
+    /// The opened run's body, as its suite type shows runs.
+    fn render_past_body(
+        &self,
+        loaded: &LoadedRun,
+        opened: &OpenedRun,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match (&loaded.record.summary, self.body.api()) {
+            (RunRecordSummary::Api(api), Some(page)) => {
+                self.render_api_past_run(&loaded.record, api, &loaded.progress, opened, page, cx)
+            }
+            (RunRecordSummary::Api(_), None) => message("Couldn't load the run.", cx),
+        }
+    }
+
     fn render_past_run(&self, opened: &OpenedRun, cx: &mut Context<Self>) -> AnyElement {
         let back = Button::new("test-suite-all-runs")
             .ghost()
@@ -102,12 +111,12 @@ impl TestSuiteView {
             PastRun::Loading => (None, message("Loading the run…", cx)),
             PastRun::Missing => (None, message("This run is no longer in history.", cx)),
             PastRun::Failed => (None, message("Couldn't load the run.", cx)),
-            PastRun::Loaded(record) => (
+            PastRun::Loaded(loaded) => (
                 Some(SharedString::from(format!(
                     "Run from {}",
-                    started_label_now(record.started_at)
+                    started_label_now(loaded.record.started_at)
                 ))),
-                self.render_past_body(record, opened, cx),
+                self.render_past_body(loaded, opened, cx),
             ),
         };
         v_flex()
@@ -138,154 +147,6 @@ impl TestSuiteView {
             .child(content)
             .into_any_element()
     }
-
-    fn render_past_body(
-        &self,
-        record: &Arc<TestRunRecord>,
-        opened: &OpenedRun,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let api = api_record(record);
-        let (icon, color) = outcome_look(record.outcome, cx);
-        let status: SharedString = match (&api.data_file_error, record.outcome) {
-            (Some(error), RunOutcome::Error) => error.clone().into(),
-            _ => outcome_word(record.outcome).into(),
-        };
-        let started = record.outcome != RunOutcome::Error;
-        let summary = summary_bar(
-            Icon::new(icon)
-                .xsmall()
-                .text_color(color)
-                .into_any_element(),
-            status,
-            started.then_some(api.tally),
-            started.then(|| duration_text(Duration::from_millis(api.duration_ms))),
-            cx,
-        );
-        let muted = cx.theme().muted_foreground;
-        let iteration = opened.iteration;
-        let rows = self.past_step_rows(api, iteration);
-        let shown = self.shown_past_step(&rows);
-        let list =
-            if rows.is_empty() {
-                div()
-                    .py_2()
-                    .text_sm()
-                    .text_color(muted)
-                    .child("The run didn't get to any steps.")
-                    .into_any_element()
-            } else {
-                v_flex()
-                    .id("test-suite-past-steps")
-                    .role(Role::List)
-                    .aria_label("Steps")
-                    .children(rows.iter().enumerate().map(|(index, row)| {
-                        past_step_row(index, row, shown == Some(row.step_id), cx)
-                    }))
-                    .into_any_element()
-            };
-        let switcher = iteration_switcher(
-            iteration,
-            api.results.len().saturating_sub(1),
-            api.iterations,
-            Self::show_past_iteration,
-            cx,
-        );
-        let steps = v_flex()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .px_4()
-            .pt_2()
-            .gap_1()
-            .overflow_y_scrollbar()
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        div()
-                            .id("test-suite-past-steps-heading")
-                            .role(Role::Heading)
-                            .aria_level(2)
-                            .text_sm()
-                            .font_semibold()
-                            .child("Steps"),
-                    )
-                    .children(switcher),
-            )
-            .child(list);
-        let result = shown
-            .and_then(|id| rows.iter().find(|row| row.step_id == id))
-            .map(|row| self.render_past_result(record, iteration, row, cx));
-        v_flex()
-            .flex_1()
-            .min_h_0()
-            .child(summary)
-            .children(
-                kept_iterations_note(api)
-                    .map(|note| div().mx_4().mb_2().text_xs().text_color(muted).child(note)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .child(steps)
-                    .when_some(result, |this, result| {
-                        this.child(
-                            v_flex()
-                                .id("test-suite-past-step-result")
-                                .flex_1()
-                                .min_w_0()
-                                .min_h_0()
-                                .overflow_y_scrollbar()
-                                .border_l_1()
-                                .border_color(cx.theme().border)
-                                .child(result),
-                        )
-                    }),
-            )
-            .into_any_element()
-    }
-
-    fn render_past_result(
-        &self,
-        record: &TestRunRecord,
-        iteration: usize,
-        row: &PastStepRow,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let api = api_record(record);
-        let stored = api
-            .results
-            .get(iteration)
-            .and_then(|results| results.iter().find(|r| r.step_id == row.step_id));
-        let Some(stored) = stored else {
-            return message("The run stopped before this step.", cx);
-        };
-        let shown = ShownResult::Run {
-            result: Arc::new(stored.to_step_result(iteration)),
-            iteration,
-            iterations: api.iterations,
-        };
-        let status = stored
-            .status_label()
-            .map(|(code, label)| (code, SharedString::from(label)));
-        let result = shown.result().cloned();
-        v_flex()
-            .children(result.map(|result| result_outcome(&result, shown.source(), status, cx)))
-            .child(
-                div()
-                    .px_4()
-                    .pb_4()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child("Response bodies and headers aren't kept in run history."),
-            )
-            .into_any_element()
-    }
 }
 
 fn retention_note(days: u32) -> String {
@@ -303,16 +164,6 @@ fn message(text: &'static str, cx: &App) -> AnyElement {
         .text_color(cx.theme().muted_foreground)
         .child(text)
         .into_any_element()
-}
-
-fn outcome_look(outcome: RunOutcome, cx: &App) -> (IconName, Hsla) {
-    let theme = cx.theme();
-    match outcome {
-        RunOutcome::Passed => (IconName::CircleCheck, theme.success),
-        RunOutcome::Failed => (IconName::CircleX, theme.danger),
-        RunOutcome::Cancelled => (IconName::Ban, theme.muted_foreground),
-        RunOutcome::Error => (IconName::TriangleAlert, theme.danger),
-    }
 }
 
 fn run_row(index: usize, run: &TestRunListing, cx: &mut Context<TestSuiteView>) -> AnyElement {
@@ -358,47 +209,5 @@ fn run_row(index: usize, run: &TestRunListing, cx: &mut Context<TestSuiteView>) 
                 .text_color(muted)
                 .child(listing_duration(run)),
         )
-        .into_any_element()
-}
-
-fn past_step_row(
-    index: usize,
-    row: &PastStepRow,
-    selected: bool,
-    cx: &mut Context<TestSuiteView>,
-) -> AnyElement {
-    let (radius, active, hover, muted_color) = {
-        let theme = cx.theme();
-        (
-            theme.radius,
-            theme.list_active,
-            theme.list_hover,
-            theme.muted_foreground,
-        )
-    };
-    let step_id = row.step_id;
-    let muted = matches!(row.progress, StepProgress::NotRun);
-    h_flex()
-        .id(("test-suite-past-step", index))
-        .role(Role::ListItem)
-        .aria_label(row.name.clone())
-        .aria_selected(selected)
-        .gap_2()
-        .px_2()
-        .py_1p5()
-        .rounded(radius)
-        .when(selected, |this| this.bg(active))
-        .when(!selected, |this| this.hover(move |style| style.bg(hover)))
-        .on_click(cx.listener(move |this, _, _, cx| this.select_past_step(step_id, cx)))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_sm()
-                .when(muted, |this| this.text_color(muted_color))
-                .child(row.name.clone()),
-        )
-        .child(step_status(row.progress, cx))
         .into_any_element()
 }

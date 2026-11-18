@@ -1,8 +1,6 @@
 use std::{collections::HashMap, sync::Arc};
 
-use domain::test_suite::{
-    PREVIEW_ITERATIONS, StepProgress, StepResult, StepRun, StepState, duration_text,
-};
+use domain::test_suite::{PREVIEW_ITERATIONS, StepResult, StepRun, StepState, duration_text};
 use gpui::{AppContext as _, Context, Entity, SharedString, Window};
 use gpui_component::input::EditorState;
 use uuid::Uuid;
@@ -279,35 +277,18 @@ impl TestSuiteView {
         self.body.api().map(|page| page.result.tab)
     }
 
-    /// The step's latest result: from running it on its own since the last
-    /// run started, or else from the run's shown iteration.
+    /// The step's latest result in the suite's own run.
     pub(in crate::test_suite_view) fn shown_result(&self, step_id: Uuid) -> Option<ShownResult> {
-        let page = self.body.api()?;
-        match page.step_runs.get(&step_id) {
-            Some(StepRun::Running) => return Some(ShownResult::Running),
-            Some(StepRun::Done(result)) => return Some(ShownResult::Single(result.clone())),
-            None => {}
-        }
-        let run = page.run.as_ref()?;
-        let iteration = page.shown_iteration();
-        Some(ShownResult::Run {
-            result: run.result(iteration, step_id)?.clone(),
-            iteration,
-            iterations: run.iterations(),
-        })
+        self.body.api()?.shown_run().result(step_id)
     }
 
-    /// The step's state in the shown iteration, or of its run on its own.
-    pub(in crate::test_suite_view) fn step_progress(&self, step_id: Uuid) -> Option<StepProgress> {
-        let page = self.body.api()?;
-        match page.step_runs.get(&step_id) {
-            Some(StepRun::Running) => Some(StepProgress::Running),
-            Some(StepRun::Done(result)) => Some(StepProgress::Done {
-                state: result.state,
-                elapsed: result.elapsed,
-            }),
-            None => page.run.as_ref()?.step(page.shown_iteration(), step_id),
-        }
+    /// The step's state in the suite's own run.
+    #[cfg(test)]
+    pub(in crate::test_suite_view) fn step_progress(
+        &self,
+        step_id: Uuid,
+    ) -> Option<domain::test_suite::StepProgress> {
+        self.body.api()?.shown_run().progress(step_id)
     }
 
     /// Keeps the response body editor holding the selected step's result.

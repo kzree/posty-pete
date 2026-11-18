@@ -15,30 +15,43 @@ use super::{
     dropped_response_note, result_rows,
 };
 use crate::{
-    test_suite_view::{TestSuiteView, api::ApiPage, run::state_look},
+    test_suite_view::{
+        TestSuiteView,
+        api::{ApiPage, run::ShownRun},
+        run::state_look,
+    },
     ui::{response_parts::headers_list, status_tag::status_tag},
 };
 
+const HISTORY_RESPONSE_NOTE: &str = "Response bodies and headers aren't kept in run history.";
+
 impl TestSuiteView {
-    /// The step's name, its "Run step" button and the Setup / Result tabs.
+    /// The step's name, its "Run step" button and the Setup / Result tabs;
+    /// just the name when `read_only`.
     pub(in crate::test_suite_view) fn render_details_header(
         &self,
         step_id: Uuid,
         name: SharedString,
+        read_only: bool,
         page: &ApiPage,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let disabled = self.run_step_disabled(step_id);
-        let run_step = Button::new("test-suite-run-step")
-            .outline()
-            .xsmall()
-            .icon(IconName::Play)
-            .label("Run step")
-            .tooltip(
-                disabled.unwrap_or("Run this step with the variables from the suite's last run"),
-            )
-            .disabled(disabled.is_some())
-            .on_click(cx.listener(move |this, _, window, cx| this.run_step(step_id, window, cx)));
+        let run_step = (!read_only).then(|| {
+            Button::new("test-suite-run-step")
+                .outline()
+                .xsmall()
+                .icon(IconName::Play)
+                .label("Run step")
+                .tooltip(
+                    disabled
+                        .unwrap_or("Run this step with the variables from the suite's last run"),
+                )
+                .disabled(disabled.is_some())
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.run_step(step_id, window, cx)),
+                )
+        });
         let selected = DetailsTab::ALL
             .iter()
             .position(|tab| *tab == page.result.tab)
@@ -49,6 +62,7 @@ impl TestSuiteView {
                 h_flex()
                     .px_4()
                     .pt_2()
+                    .when(read_only, |this| this.pb_2())
                     .gap_2()
                     .child(
                         div()
@@ -62,24 +76,28 @@ impl TestSuiteView {
                             .font_semibold()
                             .child(name),
                     )
-                    .child(run_step),
+                    .children(run_step),
             )
-            .child(
-                TabBar::new("test-suite-details-tabs")
-                    .px_4()
-                    .underline()
-                    .small()
-                    .selected_index(selected)
-                    .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                        this.show_details_tab(DetailsTab::ALL[*ix], cx)
-                    }))
-                    .children(DetailsTab::ALL.map(DetailsTab::label)),
-            )
+            .when(!read_only, |this| {
+                this.child(
+                    TabBar::new("test-suite-details-tabs")
+                        .px_4()
+                        .underline()
+                        .small()
+                        .selected_index(selected)
+                        .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                            this.show_details_tab(DetailsTab::ALL[*ix], cx)
+                        }))
+                        .children(DetailsTab::ALL.map(DetailsTab::label)),
+                )
+            })
     }
 
+    /// The step's result in `run`; a past run's says responses aren't kept.
     pub(in crate::test_suite_view) fn render_result(
         &self,
         step_id: Uuid,
+        run: ShownRun,
         page: &ApiPage,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -92,7 +110,7 @@ impl TestSuiteView {
                 .child(child)
                 .into_any_element()
         };
-        let shown = self.shown_result(step_id);
+        let shown = run.result(step_id);
         let Some(result) = shown.as_ref().and_then(|shown| shown.result().cloned()) else {
             let running = || {
                 h_flex()
@@ -101,7 +119,7 @@ impl TestSuiteView {
                     .child("Running…")
                     .into_any_element()
             };
-            return message(match (&shown, self.step_progress(step_id)) {
+            return message(match (&shown, run.progress(step_id)) {
                 (Some(ShownResult::Running), _) | (_, Some(StepProgress::Running)) => running(),
                 (_, Some(StepProgress::Queued)) => "Queued".into_any_element(),
                 (_, Some(StepProgress::NotRun)) => {
@@ -117,14 +135,18 @@ impl TestSuiteView {
             .map(|response| (response.status, response.status_text.clone().into()));
         let outcome = result_outcome(&result, source, status, cx);
         let Some(response) = result.response.as_ref().filter(|r| !r.dropped) else {
+            let note = if run.read_only() {
+                Some(HISTORY_RESPONSE_NOTE.to_owned())
+            } else {
+                dropped_response_note(&result)
+            };
             return v_flex()
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scrollbar()
                 .child(outcome)
                 .children(
-                    dropped_response_note(&result)
-                        .map(|note| div().px_4().pb_3().text_sm().text_color(muted).child(note)),
+                    note.map(|note| div().px_4().pb_3().text_sm().text_color(muted).child(note)),
                 )
                 .into_any_element();
         };
@@ -208,7 +230,7 @@ impl TestSuiteView {
 
 /// A result's headline, error, checks and extracted values. `status` is
 /// the response's status code and its label.
-pub(in crate::test_suite_view) fn result_outcome(
+fn result_outcome(
     result: &StepResult,
     source: Option<SharedString>,
     status: Option<(u16, SharedString)>,

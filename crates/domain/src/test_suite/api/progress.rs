@@ -6,7 +6,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 use uuid::Uuid;
 
 use crate::test_suite::{
-    ApiSuite, DataFileError, RunEvent, RunSummary, StepResult, StepState, Tally,
+    ApiRunRecord, ApiSuite, RunEvent, RunOutcome, RunSummary, StepResult, StepState, Tally,
 };
 
 /// How many of the latest iterations keep their results' response headers
@@ -18,7 +18,8 @@ pub enum RunPhase {
     Running,
     Finished,
     Cancelled,
-    DataFileFailed(DataFileError),
+    /// Why the data file couldn't be loaded.
+    DataFileFailed(String),
 }
 
 /// A step's state in one iteration of a run.
@@ -69,9 +70,58 @@ impl RunProgress {
         }
     }
 
+    /// A saved run of `outcome`, finished, with the results the record kept;
+    /// their responses keep only the status.
+    pub fn from_record(outcome: RunOutcome, record: &ApiRunRecord) -> Self {
+        let phase = match (&record.data_file_error, outcome) {
+            (Some(error), _) => RunPhase::DataFileFailed(error.clone()),
+            (None, RunOutcome::Cancelled) => RunPhase::Cancelled,
+            (None, _) => RunPhase::Finished,
+        };
+        let results: Vec<_> = record
+            .results
+            .iter()
+            .enumerate()
+            .map(|(iteration, results)| {
+                let results = results
+                    .iter()
+                    .map(|stored| (stored.step_id, Arc::new(stored.to_step_result(iteration))))
+                    .collect();
+                Arc::new(results)
+            })
+            .collect();
+        let last = results.len().saturating_sub(1);
+        let summary = record.data_file_error.is_none().then(|| RunSummary {
+            tally: record.tally,
+            duration: Duration::from_millis(record.duration_ms),
+            ..RunSummary::default()
+        });
+        Self {
+            phase,
+            step_ids: record.step_ids.clone(),
+            iterations: record.iterations,
+            iteration: last,
+            running: None,
+            results,
+            newest: last,
+            pinned: None,
+            summary,
+        }
+    }
+
+    /// The step's name as the run gave it, from its first result.
+    pub fn step_name(&self, step_id: Uuid) -> Option<&str> {
+        self.results
+            .iter()
+            .find_map(|results| results.get(&step_id))
+            .map(|result| result.name.as_str())
+    }
+
     pub fn apply(&mut self, event: RunEvent) {
         match event {
-            RunEvent::DataFileFailed(error) => self.phase = RunPhase::DataFileFailed(error),
+            RunEvent::DataFileFailed(error) => {
+                self.phase = RunPhase::DataFileFailed(error.to_string())
+            }
             RunEvent::Started { iterations, .. } => {
                 self.iterations = iterations;
                 self.results = vec![Arc::default(); iterations];
@@ -212,12 +262,14 @@ pub fn duration_text(duration: Duration) -> String {
 
 #[cfg(test)]
 mod tests {
+    use chrono::DateTime;
+
     use super::*;
     use crate::test_suite::{
-        Step,
+        DataFileError, RunRecordSummary, Step,
         test_support::{
-            STEP_ELAPSED, api_steps, json_response, run_summary, step_finished, step_result_at,
-            steps, tally,
+            STEP_ELAPSED, api_run_record, api_steps, json_response, run_summary, step_finished,
+            step_result_at, steps, stored_result, tally,
         },
     };
 
@@ -323,7 +375,7 @@ mod tests {
         failed.apply(RunEvent::DataFileFailed(DataFileError::Empty));
         assert_eq!(
             failed.phase(),
-            &RunPhase::DataFileFailed(DataFileError::Empty)
+            &RunPhase::DataFileFailed(DataFileError::Empty.to_string())
         );
         assert!(!failed.is_running());
         assert_eq!(failed.tally(), Tally::default());
@@ -417,6 +469,73 @@ mod tests {
         }
         assert!(!progress.result(0, step.id).unwrap().has_response_content());
         assert!(shared.result(0, step.id).unwrap().has_response_content());
+    }
+
+    /// A saved run of steps "Login" (passed) and "Get user" (failed) over
+    /// two iterations, of which the first was kept.
+    fn saved_run() -> ApiRunRecord {
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut failed = stored_result(b, "Get user", StepState::Failed);
+        failed.index = 1;
+        let results = vec![vec![stored_result(a, "Login", StepState::Passed), failed]];
+        let saved = api_run_record(Uuid::nil(), DateTime::UNIX_EPOCH, vec![a, b], results);
+        let RunRecordSummary::Api(api) = saved.summary;
+        api
+    }
+
+    #[test]
+    fn a_saved_run_reads_as_a_finished_one() {
+        let saved = saved_run();
+        let (a, b) = (saved.step_ids[0], saved.step_ids[1]);
+        let progress = RunProgress::from_record(RunOutcome::Failed, &saved);
+
+        assert_eq!(progress.phase(), &RunPhase::Finished);
+        assert_eq!(progress.step_ids(), [a, b]);
+        assert_eq!(
+            (progress.iterations(), progress.current_iteration()),
+            (2, 0)
+        );
+        assert_eq!(progress.tally(), tally(1, 1, 0));
+        assert_eq!(
+            progress.summary().map(|s| s.duration),
+            Some(Duration::from_millis(800))
+        );
+        assert_eq!(
+            progress.step(0, b),
+            Some(StepProgress::Done {
+                state: StepState::Failed,
+                elapsed: STEP_ELAPSED,
+            })
+        );
+        assert_eq!(progress.step(1, a), Some(StepProgress::NotRun));
+        let result = progress.result(0, b).unwrap();
+        let response = result.response.as_ref().unwrap();
+        assert_eq!((response.status, response.dropped), (200, true));
+        assert_eq!(result.index, 1);
+        assert_eq!(progress.step_name(b), Some("Get user"));
+    }
+
+    #[test]
+    fn saved_stops_and_data_file_errors_keep_their_phase() {
+        let mut cancelled = saved_run();
+        cancelled.results[0].pop();
+        let b = cancelled.step_ids[1];
+        let progress = RunProgress::from_record(RunOutcome::Cancelled, &cancelled);
+        assert_eq!(progress.phase(), &RunPhase::Cancelled);
+        assert_eq!(progress.step(0, b), Some(StepProgress::NotRun));
+        assert_eq!(progress.step_name(b), None);
+
+        let failed = ApiRunRecord {
+            step_ids: vec![Uuid::new_v4()],
+            data_file_error: Some("The data file is empty".into()),
+            ..ApiRunRecord::default()
+        };
+        let progress = RunProgress::from_record(RunOutcome::Error, &failed);
+        assert_eq!(
+            progress.phase(),
+            &RunPhase::DataFileFailed("The data file is empty".into())
+        );
+        assert!(progress.summary().is_none() && !progress.is_running());
     }
 
     #[test]

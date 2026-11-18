@@ -22,6 +22,7 @@ use step_result::ResultPane;
 pub(super) mod fields;
 mod generate;
 pub(super) mod options;
+pub(super) mod past_run;
 mod run;
 pub(super) mod step_details;
 pub(super) mod step_result;

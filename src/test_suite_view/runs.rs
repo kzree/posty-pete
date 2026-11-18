@@ -1,14 +1,12 @@
-use std::sync::Arc;
-
 use chrono::{DateTime, Local, TimeZone, Utc};
 use domain::{
     history::day_label,
     test_suite::{
-        ApiRunRecord, RunOutcome, RunRecordSummary, StepProgress, StepState, TestRunListing,
-        TestRunRecord, duration_text,
+        RunOutcome, RunProgress, RunRecordSummary, TestRunListing, TestRunRecord, duration_text,
     },
 };
-use gpui::{Context, SharedString};
+use gpui::{App, Context, Hsla, SharedString};
+use gpui_component::{ActiveTheme, IconName};
 use uuid::Uuid;
 
 use super::{TestSuiteView, TestSuiteViewEvent};
@@ -46,10 +44,26 @@ pub(super) enum Listing {
 #[derive(Debug)]
 pub(super) enum PastRun {
     Loading,
-    Loaded(Arc<TestRunRecord>),
+    Loaded(Box<LoadedRun>),
     /// No longer in history, or unreadable.
     Missing,
     Failed,
+}
+
+/// A saved run, with what the live run view needs to show it.
+#[derive(Debug)]
+pub(super) struct LoadedRun {
+    pub(super) record: TestRunRecord,
+    pub(super) progress: RunProgress,
+}
+
+impl LoadedRun {
+    fn new(record: TestRunRecord) -> Self {
+        let progress = match &record.summary {
+            RunRecordSummary::Api(api) => RunProgress::from_record(record.outcome, api),
+        };
+        Self { record, progress }
+    }
 }
 
 /// A saved run opened from the Runs list, shown read-only.
@@ -85,14 +99,6 @@ impl Runs {
         self.listing = Listing::NotLoaded;
         self.opened = None;
     }
-}
-
-/// A step of a past run's iteration, as its steps list shows it.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct PastStepRow {
-    pub step_id: Uuid,
-    pub name: SharedString,
-    pub progress: StepProgress,
 }
 
 impl TestSuiteView {
@@ -190,7 +196,7 @@ impl TestSuiteView {
         };
         opened.run = match record {
             Ok(Some(record)) if Some(record.suite_id) == suite_id => {
-                PastRun::Loaded(Arc::new(record))
+                PastRun::Loaded(Box::new(LoadedRun::new(record)))
             }
             Ok(_) => PastRun::Missing,
             Err(error) => {
@@ -207,11 +213,11 @@ impl TestSuiteView {
         let Some(opened) = self.runs.opened.as_mut() else {
             return;
         };
-        let kept = match &opened.run {
-            PastRun::Loaded(record) => api_record(record).results.len(),
+        let last = match &opened.run {
+            PastRun::Loaded(loaded) => loaded.progress.current_iteration(),
             _ => 0,
         };
-        if iteration < kept && iteration != opened.iteration {
+        if iteration <= last && iteration != opened.iteration {
             opened.iteration = iteration;
             cx.notify();
         }
@@ -225,70 +231,6 @@ impl TestSuiteView {
             cx.notify();
         }
     }
-
-    /// The opened run's steps in its shown iteration. Steps it didn't get
-    /// to are named after the step as it is now, if it's still there.
-    pub(super) fn past_step_rows(
-        &self,
-        record: &ApiRunRecord,
-        iteration: usize,
-    ) -> Vec<PastStepRow> {
-        past_step_rows(record, iteration, |id| self.row(id).map(|row| row.name))
-    }
-
-    /// The step whose result the opened run shows.
-    pub(super) fn shown_past_step(&self, rows: &[PastStepRow]) -> Option<Uuid> {
-        let selected = self.runs.opened.as_ref()?.selected_step;
-        selected
-            .filter(|id| rows.iter().any(|row| row.step_id == *id))
-            .or_else(|| {
-                rows.iter()
-                    .find(|row| {
-                        !matches!(
-                            row.progress,
-                            StepProgress::Done {
-                                state: StepState::Passed | StepState::Skipped,
-                                ..
-                            }
-                        )
-                    })
-                    .or(rows.first())
-                    .map(|row| row.step_id)
-            })
-    }
-}
-
-pub(super) fn api_record(record: &TestRunRecord) -> &ApiRunRecord {
-    match &record.summary {
-        RunRecordSummary::Api(api) => api,
-    }
-}
-
-pub(super) fn past_step_rows(
-    record: &ApiRunRecord,
-    iteration: usize,
-    current_name: impl Fn(Uuid) -> Option<SharedString>,
-) -> Vec<PastStepRow> {
-    let results = record.results.get(iteration).map_or(&[][..], Vec::as_slice);
-    record
-        .step_ids
-        .iter()
-        .filter_map(|id| match results.iter().find(|r| r.step_id == *id) {
-            Some(result) => Some(PastStepRow {
-                step_id: *id,
-                name: result.name.clone().into(),
-                progress: StepProgress::Done {
-                    state: result.state,
-                    elapsed: std::time::Duration::from_millis(result.elapsed_ms),
-                },
-            }),
-            None => current_name(*id).map(|name| PastStepRow {
-                step_id: *id,
-                name,
-                progress: StepProgress::NotRun,
-            }),
-        })
-        .collect()
 }
 
 /// When a run started, relative to `now`'s day: "Today 14:32:05".
@@ -303,6 +245,16 @@ pub(super) fn started_label<Tz: TimeZone>(started_at: DateTime<Utc>, now: &DateT
 
 pub(super) fn started_label_now(started_at: DateTime<Utc>) -> SharedString {
     started_label(started_at, &Local::now()).into()
+}
+
+pub(super) fn outcome_look(outcome: RunOutcome, cx: &App) -> (IconName, Hsla) {
+    let theme = cx.theme();
+    match outcome {
+        RunOutcome::Passed => (IconName::CircleCheck, theme.success),
+        RunOutcome::Failed => (IconName::CircleX, theme.danger),
+        RunOutcome::Cancelled => (IconName::Ban, theme.muted_foreground),
+        RunOutcome::Error => (IconName::TriangleAlert, theme.danger),
+    }
 }
 
 pub(super) fn outcome_word(outcome: RunOutcome) -> &'static str {
@@ -323,59 +275,11 @@ pub(super) fn listing_duration(run: &TestRunListing) -> String {
     duration_text(duration)
 }
 
-/// Why some iterations of a run have no step details, if some don't.
-pub(super) fn kept_iterations_note(record: &ApiRunRecord) -> Option<String> {
-    (record.iterations > record.results.len()).then(|| {
-        format!(
-            "Step results are kept for the first {} of {} iterations.",
-            record.results.len(),
-            record.iterations
-        )
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use chrono::FixedOffset;
-    use domain::test_suite::{
-        MAX_STORED_ITERATIONS, StepState, Tally,
-        test_support::{STEP_ELAPSED, stored_result},
-    };
 
     use super::*;
-
-    #[test]
-    fn past_rows_follow_the_runs_steps() {
-        let (a, b, gone) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
-        let record = ApiRunRecord {
-            tally: Tally::default(),
-            duration_ms: 30,
-            step_ids: vec![a, b, gone],
-            iterations: 1,
-            results: vec![vec![stored_result(a, "Login", StepState::Failed)]],
-            data_file_error: None,
-        };
-        let rows = past_step_rows(&record, 0, |id| (id == b).then(|| "Get user".into()));
-        assert_eq!(
-            rows,
-            [
-                PastStepRow {
-                    step_id: a,
-                    name: "Login".into(),
-                    progress: StepProgress::Done {
-                        state: StepState::Failed,
-                        elapsed: STEP_ELAPSED,
-                    },
-                },
-                PastStepRow {
-                    step_id: b,
-                    name: "Get user".into(),
-                    progress: StepProgress::NotRun,
-                },
-            ]
-        );
-        assert!(past_step_rows(&record, 3, |_| None).is_empty());
-    }
 
     #[test]
     fn started_labels_carry_seconds() {
@@ -392,20 +296,5 @@ mod tests {
             started_label(at("2026-11-16T12:32:05Z"), &now),
             "Yesterday 14:32:05"
         );
-    }
-
-    #[test]
-    fn runs_past_the_kept_iterations_say_so() {
-        let mut record = ApiRunRecord {
-            iterations: 250,
-            results: vec![Vec::new(); MAX_STORED_ITERATIONS],
-            ..ApiRunRecord::default()
-        };
-        assert_eq!(
-            kept_iterations_note(&record).as_deref(),
-            Some("Step results are kept for the first 100 of 250 iterations.")
-        );
-        record.iterations = 100;
-        assert_eq!(kept_iterations_note(&record), None);
     }
 }

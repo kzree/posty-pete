@@ -3,9 +3,9 @@ use domain::{
     test_suite::{ReferenceProblem, StepProgress},
 };
 use gpui::{
-    AnyElement, App, AppContext as _, Context, InteractiveElement, IntoElement, ParentElement,
-    Pixels, Point, Render, Role, SharedString, StatefulInteractiveElement, Styled, WeakEntity,
-    Window, div, prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, AppContext as _, Context, Div, ElementId, InteractiveElement, IntoElement,
+    ParentElement, Pixels, Point, Render, Role, SharedString, Stateful, StatefulInteractiveElement,
+    Styled, WeakEntity, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{
     ActiveTheme, Icon, IconName, Sizable,
@@ -106,23 +106,9 @@ pub(super) fn render_row(
         name: row.name.clone(),
         method: row.method,
     };
-    h_flex()
-        .id(element_id.clone())
-        .role(Role::ListItem)
-        .aria_label(row.name.clone())
+    row_frame(element_id.clone(), row.name.clone(), selected, cx)
         .relative()
-        .gap_2()
-        .px_2()
-        .py_1p5()
-        .rounded(theme.radius)
-        .when(selected, |this| this.bg(theme.list_active))
-        .when(!selected, |this| {
-            this.hover(|style| style.bg(theme.list_hover))
-        })
-        .aria_selected(selected)
-        .cursor_pointer()
         .on_click(cx.listener(move |this, _, window, cx| this.select_step(Some(id), window, cx)))
-        .text_sm()
         .child(
             Checkbox::new(("test-suite-step-enabled", index))
                 .checked(row.enabled)
@@ -188,6 +174,55 @@ pub(super) fn render_row(
             row_menu(menu, &context_view, &context_row, index, count, cx)
         })
         .into_any_element()
+}
+
+/// A step of a past run: its name as recorded and its state, without
+/// edit controls.
+pub(in crate::test_suite_view) fn render_past_row(
+    index: usize,
+    id: Uuid,
+    name: SharedString,
+    selected: bool,
+    progress: Option<StepProgress>,
+    cx: &mut Context<TestSuiteView>,
+) -> AnyElement {
+    let muted = cx.theme().muted_foreground;
+    let not_run = matches!(progress, Some(StepProgress::NotRun));
+    row_frame(("test-suite-past-step", index), name.clone(), selected, cx)
+        .on_click(cx.listener(move |this, _, _, cx| this.select_past_step(id, cx)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .when(not_run, |this| this.text_color(muted))
+                .child(name),
+        )
+        .children(progress.map(|progress| step_status(progress, cx)))
+        .into_any_element()
+}
+
+fn row_frame(
+    id: impl Into<ElementId>,
+    name: SharedString,
+    selected: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let theme = cx.theme();
+    let hover = theme.list_hover;
+    h_flex()
+        .id(id)
+        .role(Role::ListItem)
+        .aria_label(name)
+        .aria_selected(selected)
+        .gap_2()
+        .px_2()
+        .py_1p5()
+        .rounded(theme.radius)
+        .when(selected, |this| this.bg(theme.list_active))
+        .when(!selected, |this| this.hover(move |style| style.bg(hover)))
+        .cursor_pointer()
+        .text_sm()
 }
 
 fn row_menu(

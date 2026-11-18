@@ -1,8 +1,8 @@
 use domain::test_suite::{Check, Extraction, Step, TestSuite};
 use gpui::{
-    AnyElement, Context, Entity, InteractiveElement, IntoElement, ParentElement, Role,
-    SharedString, StatefulInteractiveElement, Styled, WeakEntity, div, prelude::FluentBuilder as _,
-    px,
+    AnyElement, App, Context, Div, Entity, InteractiveElement, IntoElement, ParentElement, Role,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, WeakEntity, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     ActiveTheme, IconName, Sizable, StyledExt,
@@ -37,15 +37,7 @@ impl TestSuiteView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
-        let pane = v_flex()
-            .id("test-suite-step-details")
-            .role(Role::Group)
-            .aria_label("Step details")
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .border_l_1()
-            .border_color(cx.theme().border);
+        let pane = details_pane(cx);
         let selected = page.selected_step.and_then(|id| suite.api()?.step(id)).zip(
             page.details
                 .as_ref()
@@ -118,11 +110,24 @@ impl TestSuiteView {
                 );
         let content = match page.result.tab {
             DetailsTab::Setup => setup.into_any_element(),
-            DetailsTab::Result => self.render_result(step.id, page, cx),
+            DetailsTab::Result => self.render_result(step.id, page.shown_run(), page, cx),
         };
-        pane.child(self.render_details_header(step.id, name, page, cx))
+        pane.child(self.render_details_header(step.id, name, false, page, cx))
             .child(content)
     }
+}
+
+/// The pane right of the steps list.
+pub(in crate::test_suite_view) fn details_pane(cx: &App) -> Stateful<Div> {
+    v_flex()
+        .id("test-suite-step-details")
+        .role(Role::Group)
+        .aria_label("Step details")
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .border_l_1()
+        .border_color(cx.theme().border)
 }
 
 fn section(

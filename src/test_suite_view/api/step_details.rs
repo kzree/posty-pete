@@ -11,7 +11,7 @@ use super::fields::{
 };
 use crate::test_suite_view::{TestSuiteView, typed::TypedEdit};
 
-mod render;
+pub(super) mod render;
 
 /// A check or extraction of the selected step, by index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
