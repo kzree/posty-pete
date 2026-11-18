@@ -18,7 +18,7 @@ use gpui_component::{
 };
 use uuid::Uuid;
 
-use crate::ui::auto_saved::SAVE_DELAY;
+use crate::{settings::AppSettings, ui::auto_saved::SAVE_DELAY};
 use api::ApiPage;
 use load::LoadPage;
 use number_field::NumberInput;
@@ -131,6 +131,13 @@ impl SuiteBody {
             Self::Load(page) => &page.numbers,
         }
     }
+
+    fn number_inputs_mut(&mut self) -> &mut [NumberInput] {
+        match self {
+            Self::Api(page) => &mut page.numbers,
+            Self::Load(page) => &mut page.numbers,
+        }
+    }
 }
 
 impl EventEmitter<TestSuiteViewEvent> for TestSuiteView {}
@@ -143,6 +150,7 @@ impl TestSuiteView {
             InputEvent::PressEnter { .. } | InputEvent::Blur => this.finish_name(window, cx),
             InputEvent::Focus => {}
         });
+        let settings_sub = cx.observe_global::<AppSettings>(|_, cx| cx.notify());
         let body = SuiteBody::Api(Box::new(ApiPage::new(window, cx)));
         Self {
             id: None,
@@ -159,7 +167,7 @@ impl TestSuiteView {
             runs: Runs::default(),
             stopping: false,
             body,
-            _subscriptions: vec![name_sub],
+            _subscriptions: vec![name_sub, settings_sub],
         }
     }
 
@@ -200,6 +208,7 @@ impl TestSuiteView {
         self.sync_details(window, cx);
         self.sync_name_input(!same, window, cx);
         self.sync_endpoint_inputs(window, cx);
+        self.sync_duration_unit(!same || rebuilt);
         self.sync_number_inputs(!same || rebuilt, window, cx);
         self.sync_data_preview(cx);
         cx.notify();
@@ -220,7 +229,7 @@ impl TestSuiteView {
                 true
             }
             (Some(SuiteType::Load), SuiteBody::Api(_)) => {
-                self.body = SuiteBody::Load(LoadPage::new());
+                self.body = SuiteBody::Load(LoadPage::new(window, cx));
                 true
             }
             (_, SuiteBody::Api(page)) if !same => {
@@ -448,6 +457,7 @@ impl Render for TestSuiteView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_details(window, cx);
         self.sync_endpoint_inputs(window, cx);
+        self.sync_placeholders(window, cx);
         self.sync_data_preview(cx);
         self.sync_result_body(window, cx);
         match self.draft.clone() {

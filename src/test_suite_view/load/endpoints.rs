@@ -24,7 +24,7 @@ use gpui_component::{
 };
 use uuid::Uuid;
 
-use super::LoadPage;
+use super::{LoadPage, ORDER_PROBLEM, options::TEST_FIELDS};
 use crate::{
     test_suite_view::{
         SuiteBody, TestSuiteView, TestSuiteViewEvent,
@@ -42,7 +42,6 @@ use crate::{
 
 const NUMBER_WIDTH: Pixels = px(72.);
 const SHARE_WIDTH: Pixels = px(40.);
-const ORDER_PROBLEM: &str = "Danger must be at least the warning time.";
 
 /// What an endpoint row shows.
 #[derive(Clone, Debug, PartialEq)]
@@ -158,7 +157,7 @@ impl TestSuiteView {
     }
 
     /// Gives each endpoint of the draft its inputs, showing its values, and
-    /// drops those of removed endpoints.
+    /// drops those of removed endpoints, keeping the test's own.
     pub(in crate::test_suite_view) fn sync_endpoint_inputs(
         &mut self,
         window: &mut Window,
@@ -175,7 +174,8 @@ impl TestSuiteView {
             .iter()
             .flat_map(|e| endpoint_fields(e.id))
             .collect();
-        page.numbers.retain(|number| fields.contains(&number.field));
+        page.numbers
+            .retain(|number| fields.contains(&number.field) || TEST_FIELDS.contains(&number.field));
         for field in fields {
             if number_input(&page.numbers, field).is_some() {
                 continue;

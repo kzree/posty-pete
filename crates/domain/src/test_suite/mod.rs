@@ -23,7 +23,8 @@ pub use edit::{
     detach_orphans, duplicate, duplicate_step, find, modify, modify_step, move_endpoint, move_step,
     remove_check, remove_endpoint, remove_extraction, remove_step, rename, rename_step, set_check,
     set_endpoint_request, set_endpoint_thresholds, set_endpoint_weight, set_extraction,
-    set_options, set_step_enabled, set_step_request,
+    set_load_model, set_load_thresholds, set_load_timeout, set_options, set_run_duration,
+    set_step_enabled, set_step_request,
 };
 pub use load::*;
 pub use references::{BrokenReference, ReferenceProblem, references};

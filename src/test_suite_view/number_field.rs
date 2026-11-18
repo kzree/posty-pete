@@ -1,13 +1,17 @@
 //! Whole-number fields typed into the suite, saved after the save delay
-//! like the name: an API suite's repeat and delay, a load test endpoint's
-//! weight and threshold override.
+//! like the name: an API suite's repeat and delay, a load test's load,
+//! duration, timeout and thresholds, and an endpoint's weight and threshold
+//! override.
 
 use std::sync::Arc;
 
-use domain::test_suite::{self, ApiOptions, TestSuite};
+use domain::{
+    settings::RequestSettings,
+    test_suite::{self, ApiOptions, TestSuite},
+};
 use gpui::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement, Styled, Subscription, Window,
-    div, px,
+    AppContext as _, Context, Entity, IntoElement, ParentElement, SharedString, Styled,
+    Subscription, Window, div, px,
 };
 use gpui_component::{
     ActiveTheme, Sizable, h_flex,
@@ -21,12 +25,20 @@ use super::{
     TestSuiteView, load,
     typed::{FieldKey, TypedEdit},
 };
+use crate::settings::AppSettings;
 
 /// A number field of the suite, or of one of its items (with the item's id).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum NumberField {
     Repeat,
     DelayMs,
+    VirtualUsers,
+    RequestsPerSecond,
+    DurationSeconds,
+    DurationMinutes,
+    TimeoutMs,
+    WarningMs,
+    DangerMs,
     EndpointWeight(Uuid),
     EndpointWarningMs(Uuid),
     EndpointDangerMs(Uuid),
@@ -56,17 +68,25 @@ impl NumberField {
                 problem: "Enter a whole number of milliseconds.",
                 placeholder: "0",
             },
-            Self::EndpointWeight(_) => NumberRule {
+            Self::EndpointWeight(_)
+            | Self::VirtualUsers
+            | Self::RequestsPerSecond
+            | Self::DurationSeconds
+            | Self::DurationMinutes => NumberRule {
                 min: 1,
                 optional: false,
                 problem: "Enter a whole number from 1.",
                 placeholder: "1",
             },
-            Self::EndpointWarningMs(_) | Self::EndpointDangerMs(_) => NumberRule {
+            Self::TimeoutMs
+            | Self::WarningMs
+            | Self::DangerMs
+            | Self::EndpointWarningMs(_)
+            | Self::EndpointDangerMs(_) => NumberRule {
                 min: 1,
                 optional: true,
                 problem: "Enter milliseconds from 1, or leave empty.",
-                placeholder: "Default",
+                placeholder: "Off",
             },
         }
     }
@@ -101,6 +121,24 @@ impl NumberField {
             Self::EndpointWeight(_) | Self::EndpointWarningMs(_) | Self::EndpointDangerMs(_) => {
                 load::endpoint_number(self, suite)
             }
+            _ => load::options::load_number(self, suite),
+        }
+    }
+
+    /// What an empty input shows: for a field that falls back to another
+    /// value, that value.
+    pub(super) fn placeholder(self, suite: &TestSuite, requests: &RequestSettings) -> SharedString {
+        let fallback =
+            |ms: Option<u32>| ms.map_or(SharedString::from("Off"), |ms| ms.to_string().into());
+        let thresholds = suite.load().map(|test| test.thresholds).unwrap_or_default();
+        match self {
+            Self::EndpointWarningMs(_) => fallback(thresholds.warning_ms),
+            Self::EndpointDangerMs(_) => fallback(thresholds.danger_ms),
+            Self::TimeoutMs => match requests.timeout_secs {
+                0 => "None".into(),
+                secs => (u64::from(secs) * 1000).to_string().into(),
+            },
+            _ => self.rule().placeholder.into(),
         }
     }
 
@@ -110,7 +148,11 @@ impl NumberField {
             (Self::Repeat, Some(value)) => set_option(suite, |options| options.repeat = value),
             (Self::DelayMs, Some(value)) => set_option(suite, |options| options.delay_ms = value),
             (Self::Repeat | Self::DelayMs, None) => false,
-            _ => load::set_endpoint_number(self, suite, value),
+            (
+                Self::EndpointWeight(_) | Self::EndpointWarningMs(_) | Self::EndpointDangerMs(_),
+                _,
+            ) => load::set_endpoint_number(self, suite, value),
+            _ => load::options::set_load_number(self, suite, value),
         }
     }
 }
@@ -131,6 +173,8 @@ pub(super) fn value_text(value: Option<u32>) -> String {
 pub(super) struct NumberInput {
     pub(super) field: NumberField,
     pub(super) input: Entity<InputState>,
+    /// The input's placeholder, kept by [`TestSuiteView::sync_placeholders`].
+    placeholder: SharedString,
     _subscription: Subscription,
 }
 
@@ -157,6 +201,7 @@ impl NumberInput {
         Self {
             field,
             input,
+            placeholder: placeholder.into(),
             _subscription: subscription,
         }
     }
@@ -204,6 +249,25 @@ impl TestSuiteView {
                 number.input.update(cx, |input, cx| {
                     input.set_value(value_text(value), window, cx)
                 });
+            }
+        }
+        self.sync_placeholders(window, cx);
+    }
+
+    /// Gives each input the placeholder [`NumberField::placeholder`] says,
+    /// from the draft and the Requests settings.
+    pub(super) fn sync_placeholders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(draft) = self.draft.clone() else {
+            return;
+        };
+        let requests = AppSettings::get(cx).requests.clone();
+        for number in self.body.number_inputs_mut() {
+            let text = number.field.placeholder(&draft, &requests);
+            if number.placeholder != text {
+                number.placeholder = text.clone();
+                number
+                    .input
+                    .update(cx, |input, cx| input.set_placeholder(text, window, cx));
             }
         }
     }
@@ -285,5 +349,21 @@ mod tests {
             NumberField::EndpointDangerMs(id).problem("-5"),
             warning.problem("0")
         );
+    }
+
+    #[test]
+    fn load_amounts_are_at_least_one_and_timeout_optional() {
+        for field in [
+            NumberField::VirtualUsers,
+            NumberField::RequestsPerSecond,
+            NumberField::DurationMinutes,
+        ] {
+            assert_eq!(field.parse("0"), None);
+            assert_eq!(field.parse(""), None);
+            assert_eq!(field.parse("5"), Some(Some(5)));
+        }
+        assert_eq!(NumberField::TimeoutMs.parse(""), Some(None));
+        assert_eq!(NumberField::TimeoutMs.parse("0"), None);
+        assert_eq!(NumberField::DangerMs.parse("750"), Some(Some(750)));
     }
 }

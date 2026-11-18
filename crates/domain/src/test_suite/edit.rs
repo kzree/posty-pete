@@ -8,8 +8,10 @@ use super::{
 use crate::{collection::Collection, environment::unique_name};
 
 mod endpoints;
+mod load;
 
 pub use endpoints::*;
+pub use load::*;
 
 pub fn find(suites: &[Arc<TestSuite>], id: Uuid) -> Option<&TestSuite> {
     suites
