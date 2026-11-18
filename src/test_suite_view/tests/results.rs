@@ -1,10 +1,10 @@
 use domain::test_suite::{
-    PREVIEW_ITERATIONS, RunEvent, StepProgress, StepResult, StepState,
+    PREVIEW_ITERATIONS, RunEvent, RunProgress, StepProgress, StepResult, StepRun, StepState,
     test_support::{STEP_ELAPSED, json_response, step_result, step_result_at},
 };
 
 use super::*;
-use crate::test_suite_view::step_result::{DetailsTab, ShownResult};
+use crate::test_suite_view::api::step_result::{DetailsTab, ShownResult};
 
 fn result(step: &Step, state: StepState, body: &str) -> StepResult {
     StepResult {
@@ -32,7 +32,16 @@ fn record_run_steps(
 
 fn shown_body(view: &Entity<TestSuiteView>, cx: &mut VisualTestContext) -> String {
     cx.run_until_parked();
-    view.read_with(cx, |view, cx| view.result.body.read(cx).value().to_string())
+    view.read_with(cx, |view, cx| {
+        view.body
+            .api()
+            .unwrap()
+            .result
+            .body
+            .read(cx)
+            .value()
+            .to_string()
+    })
 }
 
 #[gpui::test]
@@ -51,7 +60,7 @@ fn run_step_selects_the_step_and_shows_its_result(cx: &mut TestAppContext) {
     assert_eq!(last_emitted(&events).name, "Checkout");
     view.read_with(cx, |view, _| {
         assert_eq!(view.selected_step(), Some(second.id));
-        assert_eq!(view.details_tab(), DetailsTab::Result);
+        assert_eq!(view.details_tab(), Some(DetailsTab::Result));
     });
 }
 
@@ -186,12 +195,12 @@ fn running_the_suite_shows_results(cx: &mut TestAppContext) {
     let (view, _, cx) = open(&f, &suite, cx);
     assert_eq!(
         view.read_with(cx, |view, _| view.details_tab()),
-        DetailsTab::Setup
+        Some(DetailsTab::Setup)
     );
     view.update(cx, |view, cx| view.run(cx));
     assert_eq!(
         view.read_with(cx, |view, _| view.details_tab()),
-        DetailsTab::Result
+        Some(DetailsTab::Result)
     );
 }
 

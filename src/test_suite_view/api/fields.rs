@@ -12,7 +12,7 @@ use domain::{
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Field {
+pub(in crate::test_suite_view) enum Field {
     Status,
     Min,
     Max,
@@ -27,7 +27,7 @@ pub(super) enum Field {
 }
 
 impl Field {
-    pub(super) fn label(self) -> &'static str {
+    pub(in crate::test_suite_view) fn label(self) -> &'static str {
         match self {
             Self::Status => "Status",
             Self::Min => "From",
@@ -42,7 +42,7 @@ impl Field {
         }
     }
 
-    pub(super) fn placeholder(self) -> &'static str {
+    pub(in crate::test_suite_view) fn placeholder(self) -> &'static str {
         match self {
             Self::Status | Self::Min => "200",
             Self::Max => "299",
@@ -59,7 +59,7 @@ impl Field {
 
     /// What's wrong with `text` in this field, if anything. Empty text
     /// fields aren't flagged; their placeholder shows what goes there.
-    pub(super) fn problem(self, text: &str) -> Option<String> {
+    pub(in crate::test_suite_view) fn problem(self, text: &str) -> Option<String> {
         let text = text.trim();
         match self {
             Self::Status | Self::Min | Self::Max => {
@@ -89,13 +89,13 @@ fn parse_status(text: &str) -> Option<u16> {
 }
 
 /// A kind of check the editor can add, with the check it starts as.
-pub(super) struct CheckKind {
-    pub(super) group: &'static str,
-    pub(super) name: &'static str,
-    pub(super) check: fn() -> Check,
+pub(in crate::test_suite_view) struct CheckKind {
+    pub(in crate::test_suite_view) group: &'static str,
+    pub(in crate::test_suite_view) name: &'static str,
+    pub(in crate::test_suite_view) check: fn() -> Check,
 }
 
-pub(super) const CHECK_KINDS: &[CheckKind] = &[
+pub(in crate::test_suite_view) const CHECK_KINDS: &[CheckKind] = &[
     CheckKind {
         group: "Status",
         name: "Status code",
@@ -203,7 +203,7 @@ pub(super) const CHECK_KINDS: &[CheckKind] = &[
     },
 ];
 
-pub(super) const STATUS_CLASSES: [(StatusClass, &str); 5] = [
+pub(in crate::test_suite_view) const STATUS_CLASSES: [(StatusClass, &str); 5] = [
     (StatusClass::Informational, "1xx"),
     (StatusClass::Success, "2xx"),
     (StatusClass::Redirect, "3xx"),
@@ -211,7 +211,7 @@ pub(super) const STATUS_CLASSES: [(StatusClass, &str); 5] = [
     (StatusClass::ServerError, "5xx"),
 ];
 
-pub(super) const JSON_TYPES: [(JsonType, &str); 6] = [
+pub(in crate::test_suite_view) const JSON_TYPES: [(JsonType, &str); 6] = [
     (JsonType::String, "String"),
     (JsonType::Number, "Number"),
     (JsonType::Boolean, "Boolean"),
@@ -220,14 +220,14 @@ pub(super) const JSON_TYPES: [(JsonType, &str); 6] = [
     (JsonType::Null, "Null"),
 ];
 
-pub(super) fn status_class_name(class: StatusClass) -> &'static str {
+pub(in crate::test_suite_view) fn status_class_name(class: StatusClass) -> &'static str {
     STATUS_CLASSES
         .iter()
         .find(|(c, _)| *c == class)
         .map_or("", |(_, name)| name)
 }
 
-pub(super) fn json_type_name(value_type: JsonType) -> &'static str {
+pub(in crate::test_suite_view) fn json_type_name(value_type: JsonType) -> &'static str {
     JSON_TYPES
         .iter()
         .find(|(t, _)| *t == value_type)
@@ -236,7 +236,7 @@ pub(super) fn json_type_name(value_type: JsonType) -> &'static str {
 
 /// The check's typed fields and their text, in order. Choices (status
 /// class, JSON type) aren't typed and aren't listed.
-pub(super) fn check_fields(check: &Check) -> Vec<(Field, String)> {
+pub(in crate::test_suite_view) fn check_fields(check: &Check) -> Vec<(Field, String)> {
     match check {
         Check::StatusEquals { status } => vec![(Field::Status, status.to_string())],
         Check::StatusClass { .. } | Check::Unknown(_) => Vec::new(),
@@ -271,7 +271,11 @@ pub(super) fn check_fields(check: &Check) -> Vec<(Field, String)> {
 /// `check` with `field` set from `text`; `None` if the text isn't a valid
 /// value for it (a number field that doesn't parse) or the check has no
 /// such field.
-pub(super) fn with_check_field(check: &Check, field: Field, text: &str) -> Option<Check> {
+pub(in crate::test_suite_view) fn with_check_field(
+    check: &Check,
+    field: Field,
+    text: &str,
+) -> Option<Check> {
     let mut check = check.clone();
     let text_value = || text.to_string();
     match (&mut check, field) {
@@ -311,7 +315,7 @@ pub(super) fn with_check_field(check: &Check, field: Field, text: &str) -> Optio
 }
 
 /// A problem with the check as a whole, rather than one of its fields.
-pub(super) fn check_problem(check: &Check) -> Option<&'static str> {
+pub(in crate::test_suite_view) fn check_problem(check: &Check) -> Option<&'static str> {
     match check {
         Check::StatusInRange { min, max } if min > max => {
             Some("The range starts above where it ends.")
@@ -325,17 +329,17 @@ pub(super) fn check_problem(check: &Check) -> Option<&'static str> {
 
 /// Where an extraction can take its value from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SourceKind {
+pub(in crate::test_suite_view) enum SourceKind {
     JsonPath,
     Header,
     Status,
 }
 
-pub(super) const SOURCE_KINDS: [SourceKind; 3] =
+pub(in crate::test_suite_view) const SOURCE_KINDS: [SourceKind; 3] =
     [SourceKind::JsonPath, SourceKind::Header, SourceKind::Status];
 
 impl SourceKind {
-    pub(super) fn of(source: &ExtractSource) -> Option<Self> {
+    pub(in crate::test_suite_view) fn of(source: &ExtractSource) -> Option<Self> {
         match source {
             ExtractSource::JsonPath { .. } => Some(Self::JsonPath),
             ExtractSource::Header { .. } => Some(Self::Header),
@@ -344,7 +348,7 @@ impl SourceKind {
         }
     }
 
-    pub(super) fn name(self) -> &'static str {
+    pub(in crate::test_suite_view) fn name(self) -> &'static str {
         match self {
             Self::JsonPath => "JSON path",
             Self::Header => "Header",
@@ -352,7 +356,7 @@ impl SourceKind {
         }
     }
 
-    pub(super) fn source(self) -> ExtractSource {
+    pub(in crate::test_suite_view) fn source(self) -> ExtractSource {
         match self {
             Self::JsonPath => ExtractSource::default(),
             Self::Header => ExtractSource::Header {
@@ -364,7 +368,9 @@ impl SourceKind {
 }
 
 /// The extraction's typed fields and their text; none for an unknown source.
-pub(super) fn extraction_fields(extraction: &Extraction) -> Vec<(Field, String)> {
+pub(in crate::test_suite_view) fn extraction_fields(
+    extraction: &Extraction,
+) -> Vec<(Field, String)> {
     let source = match &extraction.source {
         ExtractSource::JsonPath { path } => Some((Field::Path, path.clone())),
         ExtractSource::Header { name } => Some((Field::HeaderName, name.clone())),
@@ -376,7 +382,7 @@ pub(super) fn extraction_fields(extraction: &Extraction) -> Vec<(Field, String)>
         .collect()
 }
 
-pub(super) fn with_extraction_field(
+pub(in crate::test_suite_view) fn with_extraction_field(
     extraction: &Extraction,
     field: Field,
     text: &str,
@@ -394,7 +400,10 @@ pub(super) fn with_extraction_field(
 
 /// What's wrong with the variable name of `extractions[index]`: not a valid
 /// name, or one an earlier extraction of the step already sets.
-pub(super) fn variable_problem(extractions: &[Extraction], index: usize) -> Option<String> {
+pub(in crate::test_suite_view) fn variable_problem(
+    extractions: &[Extraction],
+    index: usize,
+) -> Option<String> {
     let extraction = extractions.get(index)?;
     if extraction.name.trim().is_empty() {
         return None;
@@ -410,11 +419,11 @@ pub(super) fn variable_problem(extractions: &[Extraction], index: usize) -> Opti
 
 /// Whether two values have the same fields to edit, so one's inputs can
 /// show the other.
-pub(super) fn same_check_shape(a: &Check, b: &Check) -> bool {
+pub(in crate::test_suite_view) fn same_check_shape(a: &Check, b: &Check) -> bool {
     discriminant(a) == discriminant(b)
 }
 
-pub(super) fn same_extraction_shape(a: &Extraction, b: &Extraction) -> bool {
+pub(in crate::test_suite_view) fn same_extraction_shape(a: &Extraction, b: &Extraction) -> bool {
     discriminant(&a.source) == discriminant(&b.source)
 }
 

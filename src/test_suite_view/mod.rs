@@ -3,9 +3,7 @@ use std::{collections::HashMap, sync::Arc};
 use domain::{
     collection::Collection,
     environment::Environment,
-    test_suite::{
-        EnvironmentOverride, RequestRef, RunProgress, StepRun, SuiteKind, SuiteType, TestSuite,
-    },
+    test_suite::{EnvironmentOverride, RequestRef, SuiteType, TestSuite},
 };
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement, IntoElement,
@@ -21,23 +19,18 @@ use gpui_component::{
 use uuid::Uuid;
 
 use crate::ui::auto_saved::SAVE_DELAY;
-use options::{DataFilePreview, OptionInputs};
+use api::ApiPage;
+use load::LoadPage;
 use runs::Runs;
 pub use runs::SuiteTab;
-use step_details::StepDetails;
-use step_result::ResultPane;
 use typed::{TypedEdit, TypedEdits};
 
-mod fields;
-mod generate;
+mod api;
 mod header;
-mod options;
+mod load;
 mod request_picker;
 mod run;
 mod runs;
-mod step_details;
-mod step_result;
-mod steps;
 mod typed;
 
 pub enum TestSuiteViewEvent {
@@ -94,10 +87,6 @@ pub struct TestSuiteView {
     save: Option<Task<()>>,
     /// The typed edits in the draft that aren't emitted yet.
     typed: TypedEdits,
-    /// The step whose checks and extractions are shown.
-    selected_step: Option<Uuid>,
-    /// The inputs of the selected step's checks and extractions.
-    details: Option<StepDetails>,
     collections: Vec<Arc<Collection>>,
     shared: Vec<Arc<Environment>>,
     active_environment: Option<Uuid>,
@@ -105,22 +94,32 @@ pub struct TestSuiteView {
     /// suites not listed use their collection's active environment.
     environment_choices: HashMap<Uuid, Option<Uuid>>,
     name: Entity<InputState>,
-    options: OptionInputs,
-    /// The preview of the draft's data file.
-    data_preview: Option<DataFilePreview>,
-    /// Why the file picker didn't open.
-    picker_error: Option<SharedString>,
-    /// The shown suite's current or last run.
-    run: Option<Arc<RunProgress>>,
-    /// The run iteration whose results the steps show; `None` follows the
-    /// latest.
-    shown_iteration: Option<usize>,
-    /// The shown suite's steps run on their own, by step id.
-    step_runs: HashMap<Uuid, StepRun>,
-    result: ResultPane,
     /// The tab shown, and the suite's saved runs.
     runs: Runs,
+    /// What the suite's type shows below the header.
+    body: SuiteBody,
     _subscriptions: Vec<Subscription>,
+}
+
+enum SuiteBody {
+    Api(Box<ApiPage>),
+    Load(LoadPage),
+}
+
+impl SuiteBody {
+    fn api(&self) -> Option<&ApiPage> {
+        match self {
+            Self::Api(page) => Some(page),
+            Self::Load(_) => None,
+        }
+    }
+
+    fn api_mut(&mut self) -> Option<&mut ApiPage> {
+        match self {
+            Self::Api(page) => Some(page),
+            Self::Load(_) => None,
+        }
+    }
 }
 
 impl EventEmitter<TestSuiteViewEvent> for TestSuiteView {}
@@ -133,8 +132,7 @@ impl TestSuiteView {
             InputEvent::PressEnter { .. } | InputEvent::Blur => this.finish_name(window, cx),
             InputEvent::Focus => {}
         });
-        let options = OptionInputs::new(window, cx);
-        let result = ResultPane::new(window, cx);
+        let body = SuiteBody::Api(Box::new(ApiPage::new(window, cx)));
         Self {
             id: None,
             loading: false,
@@ -142,21 +140,13 @@ impl TestSuiteView {
             synced: None,
             save: None,
             typed: TypedEdits::default(),
-            selected_step: None,
-            details: None,
             collections: Vec::new(),
             shared: Vec::new(),
             active_environment: None,
             environment_choices: HashMap::new(),
             name,
-            options,
-            data_preview: None,
-            picker_error: None,
-            run: None,
-            shown_iteration: None,
-            step_runs: HashMap::new(),
-            result,
             runs: Runs::default(),
+            body,
             _subscriptions: vec![name_sub],
         }
     }
@@ -193,14 +183,11 @@ impl TestSuiteView {
             self.typed.clear();
             self.draft = stored.clone();
         }
+        let suite_type = stored.as_ref().map(|suite| suite.suite_type());
         self.synced = stored;
         self.id = Some(id);
+        self.sync_body(suite_type, same, window, cx);
         if !same {
-            self.selected_step = None;
-            self.picker_error = None;
-            self.run = None;
-            self.shown_iteration = None;
-            self.step_runs.clear();
             self.runs.reset();
         }
         self.request_runs(cx);
@@ -219,6 +206,25 @@ impl TestSuiteView {
                 .update(cx, |input, cx| input.set_value(value, window, cx));
         }
         cx.notify();
+    }
+
+    /// Gives the body the shown suite's type; a body kept for another suite
+    /// forgets that suite's state.
+    fn sync_body(
+        &mut self,
+        suite_type: Option<SuiteType>,
+        same: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match (suite_type, &mut self.body) {
+            (Some(SuiteType::Api), SuiteBody::Load(_)) => {
+                self.body = SuiteBody::Api(Box::new(ApiPage::new(window, cx)));
+            }
+            (Some(SuiteType::Load), SuiteBody::Api(_)) => self.body = SuiteBody::Load(LoadPage),
+            (_, SuiteBody::Api(page)) if !same => page.reset(),
+            _ => {}
+        }
     }
 
     /// The suite shown, or last shown.
@@ -380,39 +386,9 @@ impl TestSuiteView {
     }
 
     fn render_suite(&self, suite: &TestSuite, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = match &suite.kind {
-            SuiteKind::Api(_) if self.runs.tab == SuiteTab::Runs => v_flex()
-                .flex_1()
-                .min_h_0()
-                .child(self.render_suite_tabs(cx))
-                .child(self.render_runs(cx))
-                .into_any_element(),
-            SuiteKind::Api(api) => v_flex()
-                .flex_1()
-                .min_h_0()
-                .child(self.render_suite_tabs(cx))
-                .children(self.render_run_summary(cx))
-                .child(self.render_options(&api.options, cx))
-                .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .min_h_0()
-                        .border_t_1()
-                        .border_color(cx.theme().border)
-                        .child(self.render_steps(suite, cx))
-                        .when(!api.steps.is_empty(), |this| {
-                            this.child(self.render_details(suite, cx))
-                        }),
-                )
-                .into_any_element(),
-            SuiteKind::Load(load) => div()
-                .px_4()
-                .pt_4()
-                .text_sm()
-                .text_color(cx.theme().muted_foreground)
-                .child(endpoint_count(load.endpoints.len()))
-                .into_any_element(),
+        let body = match &self.body {
+            SuiteBody::Api(page) => self.render_api_body(suite, page, cx),
+            SuiteBody::Load(page) => page.render(suite, cx),
         };
         v_flex()
             .id("test-suite-view")
@@ -442,15 +418,6 @@ fn type_label(suite_type: SuiteType) -> &'static str {
     match suite_type {
         SuiteType::Api => "API test suite",
         SuiteType::Load => "Load test",
-    }
-}
-
-/// What a load test holds, until its editor shows it.
-fn endpoint_count(count: usize) -> SharedString {
-    match count {
-        0 => "No endpoints yet.".into(),
-        1 => "1 endpoint".into(),
-        n => format!("{n} endpoints").into(),
     }
 }
 

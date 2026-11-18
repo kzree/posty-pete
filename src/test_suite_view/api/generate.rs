@@ -19,13 +19,16 @@ use gpui_component::{
 };
 use uuid::Uuid;
 
-use super::TestSuiteView;
+use crate::test_suite_view::TestSuiteView;
 use crate::ui::location_select::{
     LocationSelect, confirm_on_enter, folder_locations, location_select, new_location_select,
 };
 
 /// The steps generated from `location`; none if it's gone.
-pub(super) fn steps_from(collections: &[Arc<Collection>], location: Location) -> Vec<Step> {
+pub(in crate::test_suite_view) fn steps_from(
+    collections: &[Arc<Collection>],
+    location: Location,
+) -> Vec<Step> {
     let Location::Folder {
         collection_id,
         folder_id,
@@ -41,7 +44,7 @@ pub(super) fn steps_from(collections: &[Arc<Collection>], location: Location) ->
 }
 
 /// "Add 3 steps", or `None` when there's nothing to add.
-pub(super) fn confirm_label(count: usize) -> Option<SharedString> {
+pub(in crate::test_suite_view) fn confirm_label(count: usize) -> Option<SharedString> {
     match count {
         0 => None,
         1 => Some("Add 1 step".into()),
@@ -79,7 +82,11 @@ impl TestSuiteView {
             .collect()
     }
 
-    pub(super) fn open_generate_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::test_suite_view) fn open_generate_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let collections = self.generate_sources();
         let locations = folder_locations(&collections, None);
         let Some(first) = collections.first().map(|c| Location::Folder {

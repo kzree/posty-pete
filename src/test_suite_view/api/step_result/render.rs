@@ -15,7 +15,7 @@ use super::{
     dropped_response_note, result_rows,
 };
 use crate::{
-    test_suite_view::{TestSuiteView, run::state_look},
+    test_suite_view::{TestSuiteView, api::ApiPage, run::state_look},
     ui::{response_parts::headers_list, status_tag::status_tag},
 };
 
@@ -25,6 +25,7 @@ impl TestSuiteView {
         &self,
         step_id: Uuid,
         name: SharedString,
+        page: &ApiPage,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let disabled = self.run_step_disabled(step_id);
@@ -40,7 +41,7 @@ impl TestSuiteView {
             .on_click(cx.listener(move |this, _, window, cx| this.run_step(step_id, window, cx)));
         let selected = DetailsTab::ALL
             .iter()
-            .position(|tab| *tab == self.result.tab)
+            .position(|tab| *tab == page.result.tab)
             .unwrap_or(0);
         v_flex()
             .flex_none()
@@ -79,6 +80,7 @@ impl TestSuiteView {
     pub(in crate::test_suite_view) fn render_result(
         &self,
         step_id: Uuid,
+        page: &ApiPage,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
@@ -136,24 +138,29 @@ impl TestSuiteView {
                     .overflow_y_scrollbar()
                     .child(outcome),
             )
-            .child(self.render_response(response, cx))
+            .child(self.render_response(response, page, cx))
             .into_any_element()
     }
 
-    fn render_response(&self, response: &ResponsePreview, cx: &mut Context<Self>) -> AnyElement {
+    fn render_response(
+        &self,
+        response: &ResponsePreview,
+        page: &ApiPage,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let selected = ResponseTab::ALL
             .iter()
-            .position(|tab| *tab == self.result.response_tab)
+            .position(|tab| *tab == page.result.response_tab)
             .unwrap_or(0);
         let headers_label = format!("Headers ({})", response.headers.len());
-        let content = match self.result.response_tab {
+        let content = match page.result.response_tab {
             ResponseTab::Body => div()
                 .flex_1()
                 .min_h_0()
                 .p_2()
                 .child(
-                    Editor::new(&self.result.body)
+                    Editor::new(&page.result.body)
                         .readonly(true)
                         .h(relative(1.)),
                 )

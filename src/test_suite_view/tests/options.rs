@@ -7,7 +7,7 @@ use domain::{
 };
 
 use super::*;
-use crate::test_suite_view::options::{OptionField, PreviewState};
+use crate::test_suite_view::api::options::{OptionField, PreviewState};
 
 fn options(suite: &TestSuite) -> &ApiOptions {
     let api = suite.api().unwrap();
@@ -19,7 +19,7 @@ fn option_input(
     field: OptionField,
     cx: &mut VisualTestContext,
 ) -> Entity<InputState> {
-    view.read_with(cx, |view, _| view.option_input(field))
+    view.read_with(cx, |view, _| view.option_input(field).unwrap())
 }
 
 fn input_text(input: &Entity<InputState>, cx: &mut VisualTestContext) -> String {

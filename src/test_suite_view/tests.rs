@@ -10,9 +10,11 @@ use domain::{
 use gpui::{TestAppContext, VisualTestContext};
 
 use super::{
-    fields::{Field, SourceKind},
-    step_details::Target,
-    steps::step_rows,
+    api::{
+        fields::{Field, SourceKind},
+        step_details::Target,
+        steps::step_rows,
+    },
     *,
 };
 use crate::test_support::{open_view, type_into};

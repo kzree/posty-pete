@@ -1,5 +1,5 @@
 use domain::test_suite::{
-    LoadTest, RunEvent, RunSummary, StepProgress, StepState,
+    LoadTest, RunEvent, RunProgress, RunSummary, StepProgress, StepState, SuiteKind,
     test_support::{STEP_ELAPSED, step_finished},
 };
 
@@ -176,5 +176,8 @@ fn steps_show_the_progress_of_the_shown_iteration(cx: &mut TestAppContext) {
     view.update(cx, |view, cx| view.show_iteration(0, cx));
     let rerun = Arc::new(RunProgress::new(api));
     view.update(cx, |view, cx| view.set_run(Some(rerun), cx));
-    assert_eq!(view.read_with(cx, |view, _| view.shown_iteration), None);
+    assert_eq!(
+        view.read_with(cx, |view, _| view.body.api().unwrap().shown_iteration),
+        None
+    );
 }

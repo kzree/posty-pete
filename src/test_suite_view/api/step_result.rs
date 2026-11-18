@@ -7,10 +7,10 @@ use gpui::{AppContext as _, Context, Entity, SharedString, Window};
 use gpui_component::input::EditorState;
 use uuid::Uuid;
 
-use super::{TestSuiteView, TestSuiteViewEvent};
+use crate::test_suite_view::{TestSuiteView, TestSuiteViewEvent};
 use crate::{settings::AppSettings, ui::response_parts::editor_language};
 
-pub(super) mod render;
+pub(in crate::test_suite_view) mod render;
 
 /// What the step details pane shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,9 +20,9 @@ pub enum DetailsTab {
 }
 
 impl DetailsTab {
-    pub(super) const ALL: [Self; 2] = [Self::Setup, Self::Result];
+    pub(in crate::test_suite_view) const ALL: [Self; 2] = [Self::Setup, Self::Result];
 
-    pub(super) fn label(self) -> &'static str {
+    pub(in crate::test_suite_view) fn label(self) -> &'static str {
         match self {
             Self::Setup => "Setup",
             Self::Result => "Result",
@@ -37,21 +37,24 @@ pub enum ResponseTab {
 }
 
 impl ResponseTab {
-    pub(super) const ALL: [Self; 2] = [Self::Body, Self::Headers];
+    pub(in crate::test_suite_view) const ALL: [Self; 2] = [Self::Body, Self::Headers];
 }
 
 /// The result tab's state.
-pub(super) struct ResultPane {
-    pub(super) tab: DetailsTab,
-    pub(super) response_tab: ResponseTab,
+pub(in crate::test_suite_view) struct ResultPane {
+    pub(in crate::test_suite_view) tab: DetailsTab,
+    pub(in crate::test_suite_view) response_tab: ResponseTab,
     /// The response body of the result shown.
-    pub(super) body: Entity<EditorState>,
+    pub(in crate::test_suite_view) body: Entity<EditorState>,
     /// The result whose body `body` holds.
     body_of: Option<Arc<StepResult>>,
 }
 
 impl ResultPane {
-    pub(super) fn new(window: &mut Window, cx: &mut Context<TestSuiteView>) -> Self {
+    pub(in crate::test_suite_view) fn new(
+        window: &mut Window,
+        cx: &mut Context<TestSuiteView>,
+    ) -> Self {
         let wrap = AppSettings::get(cx).appearance.wrap_responses;
         let body = cx.new(|cx| EditorState::new(window, cx).soft_wrap(wrap));
         Self {
@@ -65,7 +68,7 @@ impl ResultPane {
 
 /// The result a step shows.
 #[derive(Clone, Debug)]
-pub(super) enum ShownResult {
+pub(in crate::test_suite_view) enum ShownResult {
     /// The step is running on its own.
     Running,
     /// From running the step on its own.
@@ -80,7 +83,7 @@ pub(super) enum ShownResult {
 }
 
 impl ShownResult {
-    pub(super) fn result(&self) -> Option<&Arc<StepResult>> {
+    pub(in crate::test_suite_view) fn result(&self) -> Option<&Arc<StepResult>> {
         match self {
             Self::Running => None,
             Self::Single(result) | Self::Run { result, .. } => Some(result),
@@ -88,7 +91,7 @@ impl ShownResult {
     }
 
     /// Where the result came from, e.g. "Iteration 2 of 3".
-    pub(super) fn source(&self) -> Option<SharedString> {
+    pub(in crate::test_suite_view) fn source(&self) -> Option<SharedString> {
         match self {
             Self::Running => None,
             Self::Single(_) => Some("Run on its own".into()),
@@ -104,7 +107,7 @@ impl ShownResult {
 
 /// A step result as the result tab lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ResultRows {
+pub(in crate::test_suite_view) struct ResultRows {
     /// E.g. "Failed · 12 ms".
     pub headline: String,
     /// E.g. "1 of 3 checks failed".
@@ -115,7 +118,7 @@ pub(super) struct ResultRows {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct CheckRow {
+pub(in crate::test_suite_view) struct CheckRow {
     pub label: String,
     pub passed: bool,
     pub expected: String,
@@ -123,19 +126,19 @@ pub(super) struct CheckRow {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ExtractionRow {
+pub(in crate::test_suite_view) struct ExtractionRow {
     pub label: String,
     /// The value, or why it couldn't be extracted.
     pub value: Result<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ErrorRow {
+pub(in crate::test_suite_view) struct ErrorRow {
     pub message: String,
     pub hint: Option<String>,
 }
 
-pub(super) fn state_word(state: StepState) -> &'static str {
+pub(in crate::test_suite_view) fn state_word(state: StepState) -> &'static str {
     match state {
         StepState::Passed => "Passed",
         StepState::Failed => "Failed",
@@ -153,7 +156,7 @@ fn shown_text(text: &str) -> String {
 }
 
 /// Why a run result has no body or headers to show, if they were dropped.
-pub(super) fn dropped_response_note(result: &StepResult) -> Option<String> {
+pub(in crate::test_suite_view) fn dropped_response_note(result: &StepResult) -> Option<String> {
     result
         .response
         .as_ref()
@@ -166,7 +169,7 @@ pub(super) fn dropped_response_note(result: &StepResult) -> Option<String> {
         })
 }
 
-pub(super) fn result_rows(result: &StepResult) -> ResultRows {
+pub(in crate::test_suite_view) fn result_rows(result: &StepResult) -> ResultRows {
     let headline = match result.state {
         StepState::Skipped => "Skipped: the step is turned off".to_owned(),
         state => format!("{} · {}", state_word(state), duration_text(result.elapsed)),
@@ -215,8 +218,10 @@ pub(super) fn result_rows(result: &StepResult) -> ResultRows {
 impl TestSuiteView {
     /// Hands the view the shown suite's steps run on their own, by step id.
     pub fn set_step_runs(&mut self, step_runs: HashMap<Uuid, StepRun>, cx: &mut Context<Self>) {
-        self.step_runs = step_runs;
-        cx.notify();
+        if let Some(page) = self.body.api_mut() {
+            page.step_runs = step_runs;
+            cx.notify();
+        }
     }
 
     /// Runs the step on its own with the variables of the suite's last run,
@@ -232,12 +237,19 @@ impl TestSuiteView {
     }
 
     /// Why the step can't run on its own now, if it can't.
-    pub(super) fn run_step_disabled(&self, step_id: Uuid) -> Option<&'static str> {
+    pub(in crate::test_suite_view) fn run_step_disabled(
+        &self,
+        step_id: Uuid,
+    ) -> Option<&'static str> {
         if self.step(step_id).is_none() {
             Some("The step was removed")
         } else if self.is_running() {
             Some("Wait for the suite's run to finish")
-        } else if matches!(self.step_runs.get(&step_id), Some(StepRun::Running)) {
+        } else if self
+            .body
+            .api()
+            .is_some_and(|page| matches!(page.step_runs.get(&step_id), Some(StepRun::Running)))
+        {
             Some("The step is running")
         } else {
             None
@@ -245,34 +257,39 @@ impl TestSuiteView {
     }
 
     pub fn show_details_tab(&mut self, tab: DetailsTab, cx: &mut Context<Self>) {
-        if self.result.tab != tab {
-            self.result.tab = tab;
+        if let Some(result) = self.body.api_mut().map(|page| &mut page.result)
+            && result.tab != tab
+        {
+            result.tab = tab;
             cx.notify();
         }
     }
 
     pub fn show_response_tab(&mut self, tab: ResponseTab, cx: &mut Context<Self>) {
-        if self.result.response_tab != tab {
-            self.result.response_tab = tab;
+        if let Some(result) = self.body.api_mut().map(|page| &mut page.result)
+            && result.response_tab != tab
+        {
+            result.response_tab = tab;
             cx.notify();
         }
     }
 
     #[cfg(test)]
-    pub(super) fn details_tab(&self) -> DetailsTab {
-        self.result.tab
+    pub(in crate::test_suite_view) fn details_tab(&self) -> Option<DetailsTab> {
+        self.body.api().map(|page| page.result.tab)
     }
 
     /// The step's latest result: from running it on its own since the last
     /// run started, or else from the run's shown iteration.
-    pub(super) fn shown_result(&self, step_id: Uuid) -> Option<ShownResult> {
-        match self.step_runs.get(&step_id) {
+    pub(in crate::test_suite_view) fn shown_result(&self, step_id: Uuid) -> Option<ShownResult> {
+        let page = self.body.api()?;
+        match page.step_runs.get(&step_id) {
             Some(StepRun::Running) => return Some(ShownResult::Running),
             Some(StepRun::Done(result)) => return Some(ShownResult::Single(result.clone())),
             None => {}
         }
-        let run = self.run.as_ref()?;
-        let iteration = self.shown_iteration();
+        let run = page.run.as_ref()?;
+        let iteration = page.shown_iteration();
         Some(ShownResult::Run {
             result: run.result(iteration, step_id)?.clone(),
             iteration,
@@ -281,25 +298,35 @@ impl TestSuiteView {
     }
 
     /// The step's state in the shown iteration, or of its run on its own.
-    pub(super) fn step_progress(&self, step_id: Uuid) -> Option<StepProgress> {
-        match self.step_runs.get(&step_id) {
+    pub(in crate::test_suite_view) fn step_progress(&self, step_id: Uuid) -> Option<StepProgress> {
+        let page = self.body.api()?;
+        match page.step_runs.get(&step_id) {
             Some(StepRun::Running) => Some(StepProgress::Running),
             Some(StepRun::Done(result)) => Some(StepProgress::Done {
                 state: result.state,
                 elapsed: result.elapsed,
             }),
-            None => self.run.as_ref()?.step(self.shown_iteration(), step_id),
+            None => page.run.as_ref()?.step(page.shown_iteration(), step_id),
         }
     }
 
     /// Keeps the response body editor holding the selected step's result.
-    pub(super) fn sync_result_body(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let shown = self
-            .selected_step
+    pub(in crate::test_suite_view) fn sync_result_body(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(selected) = self.body.api().map(|page| page.selected_step) else {
+            return;
+        };
+        let shown = selected
             .and_then(|id| self.shown_result(id))
             .and_then(|shown| shown.result().cloned())
             .filter(|result| result.has_response_content());
-        let same = match (&shown, &self.result.body_of) {
+        let Some(pane) = self.body.api_mut().map(|page| &mut page.result) else {
+            return;
+        };
+        let same = match (&shown, &pane.body_of) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (None, None) => true,
             _ => false,
@@ -314,12 +341,12 @@ impl TestSuiteView {
                 (editor_language(response.body_format), response.body.clone())
             });
         let wrap = AppSettings::get(cx).appearance.wrap_responses;
-        self.result.body.update(cx, |state, cx| {
+        pane.body.update(cx, |state, cx| {
             state.set_soft_wrap(wrap, window, cx);
             state.set_highlighter(language, cx);
             state.set_value(text, window, cx);
         });
-        self.result.body_of = shown;
+        pane.body_of = shown;
     }
 }
 

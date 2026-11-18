@@ -15,7 +15,7 @@ use gpui_component::{
 };
 
 use super::{OptionField, PreviewState};
-use crate::test_suite_view::TestSuiteView;
+use crate::test_suite_view::{TestSuiteView, api::ApiPage};
 
 const CELL_WIDTH: f32 = 128.;
 
@@ -23,10 +23,11 @@ impl TestSuiteView {
     pub(in crate::test_suite_view) fn render_options(
         &self,
         options: &ApiOptions,
+        page: &ApiPage,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let preview = options.data_file.as_ref().map(|_| {
-            let state = self.data_preview.as_ref().map(|p| &p.state);
+            let state = page.data_preview.as_ref().map(|p| &p.state);
             render_preview(state, options.repeat, cx)
         });
         v_flex()
@@ -46,22 +47,31 @@ impl TestSuiteView {
                         "Repeat",
                         "times",
                         OptionField::Repeat,
-                        self.options.input(OptionField::Repeat),
+                        page.options.input(OptionField::Repeat),
                         cx,
                     ))
                     .child(number_field(
                         "Delay",
                         "ms between steps",
                         OptionField::DelayMs,
-                        self.options.input(OptionField::DelayMs),
+                        page.options.input(OptionField::DelayMs),
                         cx,
                     ))
-                    .child(self.render_data_file(options.data_file.as_deref(), cx)),
+                    .child(self.render_data_file(
+                        options.data_file.as_deref(),
+                        page.picker_error.clone(),
+                        cx,
+                    )),
             )
             .children(preview)
     }
 
-    fn render_data_file(&self, path: Option<&Path>, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_data_file(
+        &self,
+        path: Option<&Path>,
+        picker_error: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let theme = cx.theme();
         let (muted, danger) = (theme.muted_foreground, theme.danger);
         let controls = match path {
@@ -121,11 +131,7 @@ impl TestSuiteView {
             .gap_0p5()
             .child(label("Data file", cx))
             .child(div().h(px(28.)).flex().items_center().child(controls))
-            .children(
-                self.picker_error
-                    .clone()
-                    .map(|error| div().text_xs().text_color(danger).child(error)),
-            )
+            .children(picker_error.map(|error| div().text_xs().text_color(danger).child(error)))
     }
 }
 

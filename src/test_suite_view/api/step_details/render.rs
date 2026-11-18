@@ -19,11 +19,12 @@ use super::FieldRow;
 use crate::{
     test_suite_view::{
         TestSuiteView,
-        fields::{
+        api::ApiPage,
+        api::fields::{
             CHECK_KINDS, Field, JSON_TYPES, SOURCE_KINDS, STATUS_CLASSES, SourceKind,
             check_problem, json_type_name, status_class_name, variable_problem,
         },
-        step_result::DetailsTab,
+        api::step_result::DetailsTab,
     },
     ui::context_menu::update_item,
 };
@@ -32,6 +33,7 @@ impl TestSuiteView {
     pub(in crate::test_suite_view) fn render_details(
         &self,
         suite: &TestSuite,
+        page: &ApiPage,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
@@ -44,10 +46,10 @@ impl TestSuiteView {
             .min_h_0()
             .border_l_1()
             .border_color(cx.theme().border);
-        let selected = self.selected_step.and_then(|id| suite.api()?.step(id)).zip(
-            self.details
+        let selected = page.selected_step.and_then(|id| suite.api()?.step(id)).zip(
+            page.details
                 .as_ref()
-                .filter(|d| Some(d.step_id) == self.selected_step),
+                .filter(|d| Some(d.step_id) == page.selected_step),
         );
         let Some((step, details)) = selected else {
             return pane.child(
@@ -114,11 +116,11 @@ impl TestSuiteView {
                             cx,
                         )),
                 );
-        let content = match self.result.tab {
+        let content = match page.result.tab {
             DetailsTab::Setup => setup.into_any_element(),
-            DetailsTab::Result => self.render_result(step.id, cx),
+            DetailsTab::Result => self.render_result(step.id, page, cx),
         };
-        pane.child(self.render_details_header(step.id, name, cx))
+        pane.child(self.render_details_header(step.id, name, page, cx))
             .child(content)
     }
 }

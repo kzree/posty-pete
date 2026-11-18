@@ -8,15 +8,15 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 
-use super::{TestSuiteView, typed::TypedEdit};
+use crate::test_suite_view::{TestSuiteView, typed::TypedEdit};
 
 mod render;
 
 /// How many of the data file's rows the preview shows.
-pub(super) const PREVIEW_ROWS: usize = 3;
+pub(in crate::test_suite_view) const PREVIEW_ROWS: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum OptionField {
+pub(in crate::test_suite_view) enum OptionField {
     Repeat,
     DelayMs,
 }
@@ -25,7 +25,7 @@ impl OptionField {
     const ALL: [Self; 2] = [Self::Repeat, Self::DelayMs];
 
     /// The value `text` stands for, if it's one this field takes.
-    pub(super) fn parse(self, text: &str) -> Option<u32> {
+    pub(in crate::test_suite_view) fn parse(self, text: &str) -> Option<u32> {
         let value = text.trim().parse::<u32>().ok()?;
         match self {
             Self::Repeat => (value >= 1).then_some(value),
@@ -34,7 +34,7 @@ impl OptionField {
     }
 
     /// What's wrong with `text`, if anything.
-    pub(super) fn problem(self, text: &str) -> Option<&'static str> {
+    pub(in crate::test_suite_view) fn problem(self, text: &str) -> Option<&'static str> {
         self.parse(text).is_none().then_some(match self {
             Self::Repeat => "Enter a whole number from 1.",
             Self::DelayMs => "Enter a whole number of milliseconds.",
@@ -56,14 +56,17 @@ impl OptionField {
     }
 }
 
-pub(super) struct OptionInputs {
+pub(in crate::test_suite_view) struct OptionInputs {
     repeat: Entity<InputState>,
     delay: Entity<InputState>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl OptionInputs {
-    pub(super) fn new(window: &mut Window, cx: &mut Context<TestSuiteView>) -> Self {
+    pub(in crate::test_suite_view) fn new(
+        window: &mut Window,
+        cx: &mut Context<TestSuiteView>,
+    ) -> Self {
         let mut subscriptions = Vec::new();
         let mut input = |field: OptionField, placeholder: &'static str| {
             let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
@@ -92,7 +95,7 @@ impl OptionInputs {
         }
     }
 
-    pub(super) fn input(&self, field: OptionField) -> &Entity<InputState> {
+    pub(in crate::test_suite_view) fn input(&self, field: OptionField) -> &Entity<InputState> {
         match field {
             OptionField::Repeat => &self.repeat,
             OptionField::DelayMs => &self.delay,
@@ -101,14 +104,14 @@ impl OptionInputs {
 }
 
 /// The data file being read, or read, for the preview.
-pub(super) struct DataFilePreview {
+pub(in crate::test_suite_view) struct DataFilePreview {
     path: PathBuf,
-    pub(super) state: PreviewState,
+    pub(in crate::test_suite_view) state: PreviewState,
     _task: Option<Task<()>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum PreviewState {
+pub(in crate::test_suite_view) enum PreviewState {
     Reading,
     Ready(DataPreview),
     Failed(SharedString),
@@ -118,8 +121,10 @@ impl TestSuiteView {
     /// Uses `path` for data-driven runs, or none for `None`, and reads it
     /// again for the preview.
     pub fn set_data_file(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
-        self.picker_error = None;
-        self.data_preview = None;
+        if let Some(page) = self.body.api_mut() {
+            page.picker_error = None;
+            page.data_preview = None;
+        }
         let Some(options) = self
             .draft
             .as_deref()
@@ -155,7 +160,9 @@ impl TestSuiteView {
                 Ok(Err(error)) => {
                     let message = format!("Couldn't open the file picker: {error:#}.");
                     this.update(cx, |this, cx| {
-                        this.picker_error = Some(message.into());
+                        if let Some(page) = this.body.api_mut() {
+                            page.picker_error = Some(message.into());
+                        }
                         cx.notify();
                     })
                     .ok();
@@ -172,16 +179,19 @@ impl TestSuiteView {
 
     /// Starts reading the suite's data file, off the UI thread, unless the
     /// preview already is of that file.
-    pub(super) fn sync_data_preview(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::test_suite_view) fn sync_data_preview(&mut self, cx: &mut Context<Self>) {
         let wanted = self
             .draft
             .as_deref()
             .and_then(|suite| suite.api()?.options.data_file.clone());
-        let Some(path) = wanted else {
-            self.data_preview = None;
+        let Some(page) = self.body.api_mut() else {
             return;
         };
-        if self.data_preview.as_ref().is_some_and(|p| p.path == path) {
+        let Some(path) = wanted else {
+            page.data_preview = None;
+            return;
+        };
+        if page.data_preview.as_ref().is_some_and(|p| p.path == path) {
             return;
         }
         let read = path.clone();
@@ -190,7 +200,11 @@ impl TestSuiteView {
                 .background_spawn(async move { DataFile::preview(&read, PREVIEW_ROWS) })
                 .await;
             this.update(cx, |this, cx| {
-                if let Some(preview) = this.data_preview.as_mut() {
+                if let Some(preview) = this
+                    .body
+                    .api_mut()
+                    .and_then(|page| page.data_preview.as_mut())
+                {
                     preview.state = match result {
                         Ok(preview) => PreviewState::Ready(preview),
                         Err(error) => PreviewState::Failed(format!("{error}.").into()),
@@ -201,7 +215,7 @@ impl TestSuiteView {
             })
             .ok();
         });
-        self.data_preview = Some(DataFilePreview {
+        page.data_preview = Some(DataFilePreview {
             path,
             state: PreviewState::Reading,
             _task: Some(task),
@@ -209,13 +223,16 @@ impl TestSuiteView {
     }
 
     #[cfg(test)]
-    pub(super) fn preview_state(&self) -> Option<&PreviewState> {
-        self.data_preview.as_ref().map(|p| &p.state)
+    pub(in crate::test_suite_view) fn preview_state(&self) -> Option<&PreviewState> {
+        self.body.api()?.data_preview.as_ref().map(|p| &p.state)
     }
 
     #[cfg(test)]
-    pub(super) fn option_input(&self, field: OptionField) -> Entity<InputState> {
-        self.options.input(field).clone()
+    pub(in crate::test_suite_view) fn option_input(
+        &self,
+        field: OptionField,
+    ) -> Option<Entity<InputState>> {
+        Some(self.body.api()?.options.input(field).clone())
     }
 
     fn option_typed(&mut self, field: OptionField, text: &str, cx: &mut Context<Self>) {
@@ -227,7 +244,11 @@ impl TestSuiteView {
 
     /// Saves typed options now and puts the stored value back in fields left
     /// with text that isn't one.
-    pub(super) fn finish_options(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::test_suite_view) fn finish_options(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.emit_pending(cx);
         let Some(options) = self
             .draft
@@ -237,8 +258,11 @@ impl TestSuiteView {
         else {
             return;
         };
+        let Some(page) = self.body.api() else {
+            return;
+        };
         for field in OptionField::ALL {
-            let input = self.options.input(field);
+            let input = page.options.input(field);
             let value = field.value(&options);
             if field.parse(&input.read(cx).value()) != Some(value) {
                 input.update(cx, |input, cx| {
@@ -252,7 +276,7 @@ impl TestSuiteView {
     /// Shows the draft's options in their inputs. `previous`, the options
     /// shown before for the same suite, keeps text being typed: an input
     /// only changes while it still shows its previous value.
-    pub(super) fn sync_option_inputs(
+    pub(in crate::test_suite_view) fn sync_option_inputs(
         &mut self,
         previous: Option<ApiOptions>,
         window: &mut Window,
@@ -266,8 +290,11 @@ impl TestSuiteView {
         else {
             return;
         };
+        let Some(page) = self.body.api() else {
+            return;
+        };
         for field in OptionField::ALL {
-            let input = self.options.input(field);
+            let input = page.options.input(field);
             let value = field.value(&options);
             let shown = field.parse(&input.read(cx).value());
             let replace = match &previous {

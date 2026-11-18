@@ -6,7 +6,7 @@ use std::sync::Arc;
 use domain::test_suite::{self, ApiOptions, Check, Extraction, TestSuite};
 use uuid::Uuid;
 
-use super::fields::{same_check_shape, same_extraction_shape};
+use super::api::fields::{same_check_shape, same_extraction_shape};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum TypedEdit {

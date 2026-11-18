@@ -5,26 +5,23 @@ use gpui::{AppContext as _, Context, Entity, SharedString, Subscription, Window}
 use gpui_component::input::{InputEvent, InputState};
 use uuid::Uuid;
 
-use super::{
-    TestSuiteView,
-    fields::{
-        Field, SourceKind, check_fields, extraction_fields, same_check_shape,
-        same_extraction_shape, with_check_field, with_extraction_field,
-    },
-    typed::TypedEdit,
+use super::fields::{
+    Field, SourceKind, check_fields, extraction_fields, same_check_shape, same_extraction_shape,
+    with_check_field, with_extraction_field,
 };
+use crate::test_suite_view::{TestSuiteView, typed::TypedEdit};
 
 mod render;
 
 /// A check or extraction of the selected step, by index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Target {
+pub(in crate::test_suite_view) enum Target {
     Check(usize),
     Extraction(usize),
 }
 
 /// The inputs of the selected step's checks and extractions, in order.
-pub(super) struct StepDetails {
+pub(in crate::test_suite_view) struct StepDetails {
     step_id: Uuid,
     checks: Vec<FieldRow<Check>>,
     extractions: Vec<FieldRow<Extraction>>,
@@ -87,8 +84,10 @@ impl TestSuiteView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.selected_step != step_id {
-            self.selected_step = step_id;
+        if let Some(page) = self.body.api_mut()
+            && page.selected_step != step_id
+        {
+            page.selected_step = step_id;
             self.sync_details(window, cx);
             cx.notify();
         }
@@ -96,7 +95,7 @@ impl TestSuiteView {
 
     #[cfg(test)]
     pub fn selected_step(&self) -> Option<Uuid> {
-        self.selected_step
+        self.body.api()?.selected_step
     }
 
     pub fn add_check(
@@ -146,7 +145,7 @@ impl TestSuiteView {
     }
 
     /// Points the extraction at another kind of source, keeping its name.
-    pub(super) fn set_extraction_source(
+    pub(in crate::test_suite_view) fn set_extraction_source(
         &mut self,
         step_id: Uuid,
         index: usize,
@@ -180,8 +179,12 @@ impl TestSuiteView {
 
     /// The input of a field of the selected step's check or extraction.
     #[cfg(test)]
-    pub(super) fn field_input(&self, target: Target, field: Field) -> Option<Entity<InputState>> {
-        let details = self.details.as_ref()?;
+    pub(in crate::test_suite_view) fn field_input(
+        &self,
+        target: Target,
+        field: Field,
+    ) -> Option<Entity<InputState>> {
+        let details = self.body.api()?.details.as_ref()?;
         match target {
             Target::Check(i) => details.checks.get(i)?.input(field),
             Target::Extraction(i) => details.extractions.get(i)?.input(field),
@@ -189,7 +192,7 @@ impl TestSuiteView {
         .cloned()
     }
 
-    pub(super) fn step(&self, step_id: Uuid) -> Option<&Step> {
+    pub(in crate::test_suite_view) fn step(&self, step_id: Uuid) -> Option<&Step> {
         self.draft.as_ref()?.api()?.step(step_id)
     }
 
@@ -207,21 +210,30 @@ impl TestSuiteView {
     /// Keeps the inputs showing the selected step's checks and extractions:
     /// rebuilds those whose kind changed and updates those changed by
     /// something other than typing in them.
-    pub(super) fn sync_details(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::test_suite_view) fn sync_details(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.update_details(false, window, cx);
     }
 
     fn update_details(&mut self, restore: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((step_id, checks, extractions)) = self
-            .selected_step
-            .and_then(|id| self.step(id))
-            .map(|step| (step.id, step.checks.clone(), step.extract.clone()))
-        else {
-            self.selected_step = None;
-            self.details = None;
+        let Some(selected) = self.body.api().map(|page| page.selected_step) else {
             return;
         };
-        let mut details = match self.details.take() {
+        let found = selected
+            .and_then(|id| self.step(id))
+            .map(|step| (step.id, step.checks.clone(), step.extract.clone()));
+        let Some(page) = self.body.api_mut() else {
+            return;
+        };
+        let Some((step_id, checks, extractions)) = found else {
+            page.selected_step = None;
+            page.details = None;
+            return;
+        };
+        let mut details = match page.details.take() {
             Some(details) if details.step_id == step_id => details,
             _ => StepDetails {
                 step_id,
@@ -247,7 +259,7 @@ impl TestSuiteView {
             window,
             cx,
         );
-        self.details = Some(details);
+        page.details = Some(details);
     }
 
     fn field_typed(
@@ -289,7 +301,11 @@ impl TestSuiteView {
 
     /// Saves typed fields now and puts back the stored value in fields left
     /// with text that isn't one, like a status that isn't a number.
-    pub(super) fn finish_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::test_suite_view) fn finish_field(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.emit_pending(cx);
         self.update_details(true, window, cx);
         cx.notify();

@@ -22,8 +22,8 @@ use crate::{
     settings::AppSettings,
     test_suite_view::{
         TestSuiteView,
+        api::step_result::{ShownResult, render::result_outcome},
         run::{iteration_switcher, step_status, summary_bar, tally_text},
-        step_result::{ShownResult, render::result_outcome},
     },
 };
 

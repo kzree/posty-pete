@@ -18,9 +18,10 @@ use gpui_component::{
 };
 use uuid::Uuid;
 
-use super::{
+use super::ApiPage;
+use crate::test_suite_view::{
     TestSuiteView,
-    request_picker::{PickerText, open_request_picker, request_items},
+    request_picker::{PickerText, RequestItem, open_request_picker, request_items},
 };
 use crate::ui::rename_dialog::open_rename_dialog;
 use row::render_row;
@@ -31,21 +32,24 @@ const DELETED_REQUEST: &str = "Deleted request";
 
 /// What a step row shows.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct StepRow {
-    pub(super) id: Uuid,
-    pub(super) request: RequestRef,
-    pub(super) enabled: bool,
-    pub(super) name: SharedString,
+pub(in crate::test_suite_view) struct StepRow {
+    pub(in crate::test_suite_view) id: Uuid,
+    pub(in crate::test_suite_view) request: RequestRef,
+    pub(in crate::test_suite_view) enabled: bool,
+    pub(in crate::test_suite_view) name: SharedString,
     /// `None` when the request is gone.
-    pub(super) method: Option<HttpMethod>,
+    pub(in crate::test_suite_view) method: Option<HttpMethod>,
     /// The collection and folders holding the request.
-    pub(super) location: Option<SharedString>,
-    pub(super) checks: usize,
-    pub(super) problem: Option<ReferenceProblem>,
+    pub(in crate::test_suite_view) location: Option<SharedString>,
+    pub(in crate::test_suite_view) checks: usize,
+    pub(in crate::test_suite_view) problem: Option<ReferenceProblem>,
 }
 
 /// The suite's steps as rows, in order; empty for a load test.
-pub(super) fn step_rows(suite: &TestSuite, collections: &[Arc<Collection>]) -> Vec<StepRow> {
+pub(in crate::test_suite_view) fn step_rows(
+    suite: &TestSuite,
+    collections: &[Arc<Collection>],
+) -> Vec<StepRow> {
     let Some(api) = suite.api() else {
         return Vec::new();
     };
@@ -83,7 +87,10 @@ pub(super) fn step_rows(suite: &TestSuite, collections: &[Arc<Collection>]) -> V
 
 /// The name to store for a step renamed to `input`: `None`, showing the
 /// request's name, when it's that name.
-pub(super) fn step_name(input: &str, request_name: Option<&str>) -> Option<String> {
+pub(in crate::test_suite_view) fn step_name(
+    input: &str,
+    request_name: Option<&str>,
+) -> Option<String> {
     let name = input.trim();
     (!name.is_empty() && Some(name) != request_name).then(|| name.to_string())
 }
@@ -96,8 +103,8 @@ impl TestSuiteView {
             added = test_suite::add_step(suite, request);
             added.is_some()
         });
-        if added.is_some() {
-            self.selected_step = added;
+        if let Some(page) = self.body.api_mut().filter(|_| added.is_some()) {
+            page.selected_step = added;
         }
     }
 
@@ -144,7 +151,7 @@ impl TestSuiteView {
             .unwrap_or_default()
     }
 
-    pub(super) fn row(&self, step_id: Uuid) -> Option<StepRow> {
+    pub(in crate::test_suite_view) fn row(&self, step_id: Uuid) -> Option<StepRow> {
         self.rows().into_iter().find(|row| row.id == step_id)
     }
 
@@ -164,7 +171,7 @@ impl TestSuiteView {
 
     /// The requests a step can use: the suite's collection's, or every
     /// collection's for a standalone suite.
-    fn pickable_requests(&self) -> Vec<super::request_picker::RequestItem> {
+    fn pickable_requests(&self) -> Vec<RequestItem> {
         let only = self.draft.as_ref().and_then(|suite| suite.collection_id);
         request_items(&self.collections, only)
     }
@@ -229,9 +236,10 @@ impl TestSuiteView {
         );
     }
 
-    pub(super) fn render_steps(
+    pub(in crate::test_suite_view) fn render_steps(
         &self,
         suite: &TestSuite,
+        page: &ApiPage,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let rows = step_rows(suite, &self.collections);
@@ -239,7 +247,7 @@ impl TestSuiteView {
         let muted = cx.theme().muted_foreground;
         let view = cx.weak_entity();
         let count = rows.len();
-        let selected = self.selected_step;
+        let selected = page.selected_step;
         let list = if rows.is_empty() {
             div()
                 .py_2()
