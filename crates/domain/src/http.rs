@@ -264,7 +264,10 @@ impl AsRef<[u8]> for RawBody {
 }
 
 /// Takes `request` by value so the raw text and form fields move into reqwest.
-fn build_request(client: &reqwest::Client, request: Request) -> anyhow::Result<reqwest::Request> {
+pub(crate) fn build_request(
+    client: &reqwest::Client,
+    request: Request,
+) -> anyhow::Result<reqwest::Request> {
     let builder = {
         let resolved = request.resolve();
 

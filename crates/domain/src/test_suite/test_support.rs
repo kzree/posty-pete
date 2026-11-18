@@ -1,14 +1,15 @@
 //! Builders for suites, steps, step results and run records in tests.
 
-use std::time::Duration;
+use std::{sync::Mutex, time::Duration};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use uuid::Uuid;
 
 use super::{
-    ApiRunRecord, ApiSuite, LoadEndpoint, LoadTest, RequestRef, ResponsePreview, RunEvent,
-    RunHandle, RunOutcome, RunRecordSummary, RunSummary, Step, StepResult, StepState,
-    StoredStepResult, SuiteKind, SuiteType, Tally, TestRunRecord, TestSuite,
+    ApiRunRecord, ApiSuite, LoadEndpoint, LoadLimits, LoadNote, LoadSample, LoadSink, LoadTest,
+    RequestRef, ResponsePreview, RunEvent, RunHandle, RunOutcome, RunRecordSummary, RunSummary,
+    Step, StepResult, StepState, StoredStepResult, SuiteKind, SuiteType, Tally, TestRunRecord,
+    TestSuite,
 };
 use crate::body_format::BodyFormat;
 
@@ -64,6 +65,50 @@ pub fn load_test(collection_id: Option<Uuid>, endpoints: Vec<LoadEndpoint>) -> T
         ..LoadTest::default()
     };
     TestSuite::new("Load", collection_id, SuiteKind::Load(load))
+}
+
+pub fn load_endpoint(request: RequestRef, weight: u32) -> LoadEndpoint {
+    LoadEndpoint {
+        weight,
+        ..LoadEndpoint::new(request)
+    }
+}
+
+/// Caps of `max_virtual_users` and `max_requests_per_second`, and a 10 s
+/// timeout.
+pub fn load_limits(max_virtual_users: u32, max_requests_per_second: u32) -> LoadLimits {
+    LoadLimits {
+        max_virtual_users,
+        max_requests_per_second,
+        timeout: Some(Duration::from_secs(10)),
+    }
+}
+
+/// Keeps every sample and note it gets.
+#[derive(Default)]
+pub struct RecordingSink {
+    pub samples: Mutex<Vec<LoadSample>>,
+    pub notes: Mutex<Vec<LoadNote>>,
+}
+
+impl RecordingSink {
+    pub fn samples(&self) -> Vec<LoadSample> {
+        self.samples.lock().unwrap().clone()
+    }
+
+    pub fn notes(&self) -> Vec<LoadNote> {
+        self.notes.lock().unwrap().clone()
+    }
+}
+
+impl LoadSink for RecordingSink {
+    fn record(&self, sample: LoadSample) {
+        self.samples.lock().unwrap().push(sample);
+    }
+
+    fn note(&self, note: LoadNote) {
+        self.notes.lock().unwrap().push(note);
+    }
 }
 
 /// A suite without steps or endpoints.

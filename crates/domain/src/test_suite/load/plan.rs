@@ -1,0 +1,263 @@
+//! Getting a load test ready to run: requests resolved once, load clamped
+//! to the caps.
+
+use std::{fmt, time::Duration};
+
+use uuid::Uuid;
+
+use crate::{
+    http,
+    request::Request,
+    settings::RequestSettings,
+    test_suite::{LoadModel, LoadTest, RunContext, RunDuration, RunVariables},
+};
+
+/// How often the requests-per-second scheduler compares the achieved rate
+/// with the target.
+const RATE_WINDOW: Duration = Duration::from_secs(1);
+
+/// What the Requests settings allow a load test.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoadLimits {
+    pub max_virtual_users: u32,
+    pub max_requests_per_second: u32,
+    /// Used when the test has no timeout of its own; `None` means none.
+    pub timeout: Option<Duration>,
+}
+
+impl LoadLimits {
+    pub fn from_settings(settings: &RequestSettings) -> Self {
+        Self {
+            max_virtual_users: settings.load_max_virtual_users(),
+            max_requests_per_second: settings.load_max_requests_per_second(),
+            timeout: (settings.timeout_secs > 0)
+                .then(|| Duration::from_secs(settings.timeout_secs.into())),
+        }
+    }
+}
+
+/// The test asked for more users or requests per second than the settings
+/// allow, so it runs at the cap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Clamped {
+    pub requested: u32,
+    pub cap: u32,
+}
+
+/// Why a load test can't start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LoadStartError {
+    NoEndpoints,
+    /// These endpoints' saved requests were deleted.
+    MissingRequests(Vec<Uuid>),
+    InvalidRequest {
+        endpoint_id: Uuid,
+        name: String,
+        message: String,
+    },
+    /// Zero virtual users or requests per second.
+    NoLoad(LoadModel),
+    /// A fixed duration of 0 seconds.
+    NoDuration,
+}
+
+impl fmt::Display for LoadStartError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoEndpoints => f.write_str("Add an endpoint to run the load test."),
+            Self::MissingRequests(ids) if ids.len() == 1 => {
+                f.write_str("An endpoint's request was deleted. Remove it or pick another request.")
+            }
+            Self::MissingRequests(ids) => write!(
+                f,
+                "{} endpoints' requests were deleted. Remove them or pick other requests.",
+                ids.len()
+            ),
+            Self::InvalidRequest { name, message, .. } => {
+                write!(f, "“{name}” can't be sent: {message}")
+            }
+            Self::NoLoad(LoadModel::VirtualUsers(_)) => f.write_str("Set at least 1 virtual user."),
+            Self::NoLoad(LoadModel::RequestsPerSecond(_)) => {
+                f.write_str("Set at least 1 request per second.")
+            }
+            Self::NoDuration => f.write_str("Set a duration of at least 1 second."),
+        }
+    }
+}
+
+impl std::error::Error for LoadStartError {}
+
+/// A load test ready to run, as it was when prepared.
+#[derive(Debug)]
+pub struct LoadPlan {
+    pub(super) client: reqwest::Client,
+    pub(super) endpoints: Vec<PlannedEndpoint>,
+    pub(super) load: LoadModel,
+    pub(super) clamped: Option<Clamped>,
+    pub(super) duration: Option<Duration>,
+    pub(super) timeout: Option<Duration>,
+    /// Requests in flight at once with requests per second: the users cap.
+    pub(super) max_in_flight: u32,
+    pub(super) rate_window: Duration,
+}
+
+#[derive(Debug)]
+pub struct PlannedEndpoint {
+    pub id: Uuid,
+    /// The saved request's name.
+    pub name: String,
+    /// Where requests go, `host` or `host:port`.
+    pub host: String,
+    pub weight: u32,
+    template: Template,
+}
+
+#[derive(Debug)]
+enum Template {
+    /// Cloned for each request.
+    Cloned(reqwest::Request),
+    /// Its body is a stream (multipart), so it's built for each request.
+    Rebuilt(Request),
+}
+
+impl LoadPlan {
+    /// Resolves every endpoint's request like an API step (environment,
+    /// inherited auth; no run variables) and clamps the load to `limits`.
+    /// `client` is the settings' client; requests share its connections.
+    pub fn prepare(
+        client: reqwest::Client,
+        test: &LoadTest,
+        context: &RunContext,
+        limits: LoadLimits,
+    ) -> Result<Self, LoadStartError> {
+        if test.endpoints.is_empty() {
+            return Err(LoadStartError::NoEndpoints);
+        }
+        let (load, clamped) = clamp(test.load, limits)?;
+        let duration = match test.duration {
+            RunDuration::Fixed(0) => return Err(LoadStartError::NoDuration),
+            RunDuration::Fixed(secs) => Some(Duration::from_secs(secs.into())),
+            RunDuration::Indefinite => None,
+        };
+        let timeout = match test.timeout_ms {
+            Some(ms) if ms > 0 => Some(Duration::from_millis(ms.into())),
+            _ => limits.timeout,
+        };
+        let no_variables = RunVariables::new();
+        let mut missing = Vec::new();
+        let mut endpoints = Vec::with_capacity(test.endpoints.len());
+        for endpoint in &test.endpoints {
+            let Some((name, request)) = context.resolve(endpoint.request, &no_variables) else {
+                missing.push(endpoint.id);
+                continue;
+            };
+            let invalid = |message: String| LoadStartError::InvalidRequest {
+                endpoint_id: endpoint.id,
+                name: name.to_owned(),
+                message,
+            };
+            let mut built = http::build_request(&client, request.clone())
+                .map_err(|error| invalid(format!("{error:#}")))?;
+            *built.timeout_mut() = timeout;
+            let url = built.url();
+            let host = match (url.host_str(), url.port()) {
+                (Some(host), Some(port)) => format!("{host}:{port}"),
+                (Some(host), None) => host.to_owned(),
+                (None, _) => return Err(invalid("the URL has no host".into())),
+            };
+            let template = match built.try_clone() {
+                Some(_) => Template::Cloned(built),
+                None => Template::Rebuilt(request),
+            };
+            endpoints.push(PlannedEndpoint {
+                id: endpoint.id,
+                name: name.to_owned(),
+                host,
+                weight: endpoint.weight.max(1),
+                template,
+            });
+        }
+        if !missing.is_empty() {
+            return Err(LoadStartError::MissingRequests(missing));
+        }
+        Ok(Self {
+            client,
+            endpoints,
+            load,
+            clamped,
+            duration,
+            timeout,
+            max_in_flight: limits.max_virtual_users.max(1),
+            rate_window: RATE_WINDOW,
+        })
+    }
+
+    /// In the test's order; samples refer to them by index.
+    pub fn endpoints(&self) -> &[PlannedEndpoint] {
+        &self.endpoints
+    }
+
+    /// The load it runs with, after clamping.
+    pub fn load(&self) -> LoadModel {
+        self.load
+    }
+
+    pub fn clamped(&self) -> Option<Clamped> {
+        self.clamped
+    }
+
+    /// `None`: until stopped.
+    pub fn duration(&self) -> Option<Duration> {
+        self.duration
+    }
+
+    /// Each request's, from the test or the Requests setting.
+    pub fn timeout(&self) -> Option<Duration> {
+        self.timeout
+    }
+}
+
+impl PlannedEndpoint {
+    /// A fresh copy of the resolved request.
+    pub(super) fn request(
+        &self,
+        client: &reqwest::Client,
+        timeout: Option<Duration>,
+    ) -> anyhow::Result<reqwest::Request> {
+        match &self.template {
+            Template::Cloned(request) => Ok(request
+                .try_clone()
+                .expect("the template was cloned when prepared")),
+            Template::Rebuilt(request) => {
+                let mut built = http::build_request(client, request.clone())?;
+                *built.timeout_mut() = timeout;
+                Ok(built)
+            }
+        }
+    }
+}
+
+fn clamp(
+    load: LoadModel,
+    limits: LoadLimits,
+) -> Result<(LoadModel, Option<Clamped>), LoadStartError> {
+    let (requested, cap, rebuild): (u32, u32, fn(u32) -> LoadModel) = match load {
+        LoadModel::VirtualUsers(users) => {
+            (users, limits.max_virtual_users, LoadModel::VirtualUsers)
+        }
+        LoadModel::RequestsPerSecond(rate) => (
+            rate,
+            limits.max_requests_per_second,
+            LoadModel::RequestsPerSecond,
+        ),
+    };
+    if requested == 0 {
+        return Err(LoadStartError::NoLoad(load));
+    }
+    let cap = cap.max(1);
+    if requested > cap {
+        Ok((rebuild(cap), Some(Clamped { requested, cap })))
+    } else {
+        Ok((load, None))
+    }
+}

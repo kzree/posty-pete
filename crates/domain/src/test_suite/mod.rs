@@ -10,6 +10,7 @@ use crate::collection::{Collection, SavedRequest};
 
 mod api;
 mod edit;
+mod load;
 mod references;
 mod run_record;
 mod runner;
@@ -23,6 +24,7 @@ pub use edit::{
     remove_check, remove_endpoint, remove_extraction, remove_step, rename, rename_step, set_check,
     set_extraction, set_options, set_step_enabled, set_step_request,
 };
+pub use load::*;
 pub use references::{BrokenReference, ReferenceProblem, references};
 pub use run_record::{
     ApiRunRecord, MAX_STORED_ITERATIONS, RunOutcome, RunRecordSummary, StoredStepResult,
