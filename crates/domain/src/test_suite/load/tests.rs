@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use futures::executor::block_on;
+use futures::{StreamExt as _, executor::block_on};
 
 use super::*;
 use crate::{
@@ -392,6 +392,44 @@ fn a_slow_endpoint_times_out_with_the_tests_timeout() {
             .filter(|s| s.endpoint == 1)
             .all(|s| s.outcome == SampleOutcome::Ok)
     );
+}
+
+#[test]
+fn a_load_test_sends_snapshots_and_a_last_one_with_every_sample() {
+    let server = Server::start(|path| match path {
+        "/slow" => slow(Duration::from_secs(2)),
+        _ => ok(),
+    });
+    let (context, refs) = collection(server.addr, &["/slow", "/fast"]);
+    let mut test = load_test(&refs, &[1, 1], LoadModel::VirtualUsers(2));
+    test.timeout_ms = Some(100);
+    let mut plan = plan(&test, &context, load_limits(10, 100));
+    plan.duration = Some(Duration::from_millis(500));
+    let starting = LoadSnapshot::starting(&plan);
+
+    let (_handle, snapshots) = report::spawn_load_test_every(plan, Duration::from_millis(100));
+    let snapshots: Vec<_> = block_on(snapshots.collect());
+
+    let (last, live) = snapshots.split_last().unwrap();
+    assert!(!live.is_empty());
+    assert!(live.iter().all(|s| s.end.is_none()));
+    assert!(!last.end.unwrap().cancelled);
+    let ids = |s: &LoadSnapshot| s.endpoints.iter().map(|e| e.id).collect::<Vec<_>>();
+    assert_eq!(ids(last), ids(&starting));
+    assert_eq!(ids(last), [test.endpoints[0].id, test.endpoints[1].id]);
+    let (slow, fast) = (&last.endpoints[0].stats, &last.endpoints[1].stats);
+    assert!(
+        slow.requests > 0 && slow.timeouts == slow.requests,
+        "{slow:?}"
+    );
+    assert!(slow.timing_out);
+    assert!(
+        fast.requests > 0 && fast.timeouts == 0 && !fast.timing_out,
+        "{fast:?}"
+    );
+    assert!(slow.latency.unwrap().p95 >= Duration::from_millis(100));
+    assert_eq!(last.total.requests, slow.requests + fast.requests);
+    assert_eq!(last.total.timeouts, slow.timeouts);
 }
 
 #[test]
