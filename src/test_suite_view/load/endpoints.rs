@@ -1,7 +1,7 @@
 //! A load test's endpoints: saved requests sent in proportion to their
 //! weight, each with an optional threshold override.
 
-use std::sync::Arc;
+use std::{cmp::Reverse, sync::Arc};
 
 use domain::{
     collection::Collection,
@@ -60,12 +60,13 @@ pub(in crate::test_suite_view) fn endpoint_rows(
         return Vec::new();
     };
     let broken = test_suite::references(suite, collections);
-    let total = load.endpoints.iter().map(|e| u64::from(e.weight)).sum();
+    let weights: Vec<u32> = load.endpoints.iter().map(|e| e.weight).collect();
     load.endpoints
         .iter()
-        .map(|endpoint| EndpointRow {
+        .zip(share_percents(&weights))
+        .map(|(endpoint, share)| EndpointRow {
             id: endpoint.id,
-            share: share_percent(endpoint.weight, total),
+            share,
             overridden: endpoint.thresholds.is_some(),
             out_of_order: !load.thresholds_for(Some(endpoint.id)).is_ordered(),
             columns: RequestColumns::new(endpoint.id, endpoint.request, None, &broken, collections),
@@ -73,11 +74,25 @@ pub(in crate::test_suite_view) fn endpoint_rows(
         .collect()
 }
 
-fn share_percent(weight: u32, total: u64) -> u32 {
+/// Whole percents for the weights that add up to 100: rounded down, then
+/// the largest remainders (earlier first on ties) get the missing points.
+fn share_percents(weights: &[u32]) -> Vec<u32> {
+    let total: u64 = weights.iter().map(|&w| u64::from(w)).sum();
     if total == 0 {
-        return 0;
+        return vec![0; weights.len()];
     }
-    ((u64::from(weight) * 100 + total / 2) / total) as u32
+    let scaled = |w: u32| u64::from(w) * 100;
+    let mut shares: Vec<u32> = weights
+        .iter()
+        .map(|&w| (scaled(w) / total) as u32)
+        .collect();
+    let missing = 100 - shares.iter().sum::<u32>() as usize;
+    let mut order: Vec<usize> = (0..weights.len()).collect();
+    order.sort_by_key(|&i| Reverse(scaled(weights[i]) % total));
+    for i in order.into_iter().take(missing) {
+        shares[i] += 1;
+    }
+    shares
 }
 
 /// The weight and threshold fields of an endpoint.
@@ -497,11 +512,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shares_round_to_whole_percent() {
-        assert_eq!(share_percent(1, 3), 33);
-        assert_eq!(share_percent(2, 3), 67);
-        assert_eq!(share_percent(5, 5), 100);
-        assert_eq!(share_percent(u32::MAX, u64::from(u32::MAX) * 2), 50);
-        assert_eq!(share_percent(1, 0), 0);
+    fn shares_are_whole_percents_adding_up_to_100() {
+        assert_eq!(share_percents(&[1, 2]), [33, 67]);
+        assert_eq!(share_percents(&[1, 1, 1]), [34, 33, 33]);
+        assert_eq!(share_percents(&[1, 2, 1, 4]), [13, 25, 12, 50]);
+        assert_eq!(
+            share_percents(&[1, 1, 1, 1, 1, 1, 1]),
+            [15, 15, 14, 14, 14, 14, 14]
+        );
+        assert_eq!(share_percents(&[5]), [100]);
+        assert_eq!(share_percents(&[u32::MAX, u32::MAX]), [50, 50]);
+        assert_eq!(share_percents(&[]), Vec::<u32>::new());
     }
 }

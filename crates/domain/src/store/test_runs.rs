@@ -30,6 +30,9 @@ pub(super) const CREATE_TABLE: &str = "
 /// statements small.
 const DELETE_CHUNK: usize = 500;
 
+/// The columns [`RunColumns::read`] reads, first in a query.
+const RUN_COLUMNS: &str = "id, suite_id, kind, started_at, finished_at, outcome";
+
 impl HistoryStore {
     pub fn insert_test_run(&self, record: &TestRunRecord) -> anyhow::Result<TestRunListing> {
         let summary = match &record.summary {
@@ -64,14 +67,15 @@ impl HistoryStore {
     /// The suite's runs, newest first. Rows that can't be decoded are
     /// skipped with a warning.
     pub fn test_runs(&self, suite_id: Uuid) -> anyhow::Result<Vec<TestRunListing>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, suite_id, kind, started_at, finished_at, outcome,
-                    json_extract(summary, '$.tally'), json_extract(summary, '$.duration_ms'),
-                    json_extract(summary, '$.total.requests'),
-                    json_extract(summary, '$.total.requests_per_second')
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {RUN_COLUMNS},
+                    json_extract(summary, '$.tally') AS tally,
+                    json_extract(summary, '$.duration_ms') AS duration_ms,
+                    json_extract(summary, '$.total.requests') AS requests,
+                    json_extract(summary, '$.total.requests_per_second') AS requests_per_second
              FROM test_runs WHERE suite_id = ?1
-             ORDER BY started_at DESC, id DESC",
-        )?;
+             ORDER BY started_at DESC, id DESC"
+        ))?;
         let rows = stmt.query_map([suite_id.to_string()], RawListing::read)?;
         Ok(rows
             .filter_map(|row| match row {
@@ -86,28 +90,26 @@ impl HistoryStore {
 
     /// `None` if there's no run with this id, or it can't be decoded.
     pub fn test_run(&self, id: i64) -> anyhow::Result<Option<TestRunRecord>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, suite_id, kind, started_at, finished_at, outcome, NULL, NULL, NULL, NULL, summary
-             FROM test_runs WHERE id = ?1",
-        )?;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {RUN_COLUMNS}, summary FROM test_runs WHERE id = ?1"
+        ))?;
         let mut rows = stmt.query([id])?;
         let Some(row) = rows.next()? else {
             return Ok(None);
         };
-        let raw = RawListing::read(row)?;
-        let Some(listing) = raw.into_listing() else {
+        let Some(run) = RunColumns::read(row)?.decode() else {
             return Ok(None);
         };
-        let summary: String = row.get(10)?;
-        let summary = match listing.kind {
+        let summary: String = row.get("summary")?;
+        let summary = match run.kind {
             SuiteType::Api => RunRecordSummary::Api(serde_json::from_str(&summary)?),
             SuiteType::Load => RunRecordSummary::Load(serde_json::from_str(&summary)?),
         };
         Ok(Some(TestRunRecord {
-            suite_id: listing.suite_id,
-            started_at: listing.started_at,
-            finished_at: listing.finished_at,
-            outcome: listing.outcome,
+            suite_id: run.suite_id,
+            started_at: run.started_at,
+            finished_at: run.finished_at,
+            outcome: run.outcome,
             summary,
         }))
     }
@@ -137,16 +139,63 @@ impl HistoryStore {
     }
 }
 
-/// The first six columns of a `test_runs` query, plus what the summary
-/// says for the list: an API run's tally JSON, the duration, and a load
-/// run's total requests and rate.
-struct RawListing {
+/// The [`RUN_COLUMNS`] of a `test_runs` row, as stored.
+struct RunColumns {
     id: i64,
     suite_id: String,
     kind: String,
     started_at: i64,
     finished_at: i64,
     outcome: String,
+}
+
+/// [`RunColumns`] decoded.
+struct Run {
+    id: i64,
+    suite_id: Uuid,
+    kind: SuiteType,
+    started_at: DateTime<Utc>,
+    finished_at: DateTime<Utc>,
+    outcome: RunOutcome,
+}
+
+impl RunColumns {
+    fn read(row: &Row) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get("id")?,
+            suite_id: row.get("suite_id")?,
+            kind: row.get("kind")?,
+            started_at: row.get("started_at")?,
+            finished_at: row.get("finished_at")?,
+            outcome: row.get("outcome")?,
+        })
+    }
+
+    /// `None`, with a warning, if a column doesn't decode.
+    fn decode(self) -> Option<Run> {
+        let id = self.id;
+        let decoded = (|| {
+            Some(Run {
+                id,
+                suite_id: Uuid::parse_str(&self.suite_id).ok()?,
+                kind: SuiteType::parse(&self.kind)?,
+                started_at: DateTime::from_timestamp_millis(self.started_at)?,
+                finished_at: DateTime::from_timestamp_millis(self.finished_at)?,
+                outcome: RunOutcome::parse(&self.outcome)?,
+            })
+        })();
+        if decoded.is_none() {
+            tracing::warn!(id, "skipping undecodable test run");
+        }
+        decoded
+    }
+}
+
+/// A row of [`HistoryStore::test_runs`]: the run, plus what the summary
+/// says for the list: an API run's tally JSON, the duration, and a load
+/// run's total requests and rate.
+struct RawListing {
+    run: RunColumns,
     tally: Option<String>,
     duration_ms: Option<i64>,
     requests: Option<i64>,
@@ -156,54 +205,41 @@ struct RawListing {
 impl RawListing {
     fn read(row: &Row) -> rusqlite::Result<Self> {
         Ok(Self {
-            id: row.get(0)?,
-            suite_id: row.get(1)?,
-            kind: row.get(2)?,
-            started_at: row.get(3)?,
-            finished_at: row.get(4)?,
-            outcome: row.get(5)?,
-            tally: row.get(6)?,
-            duration_ms: row.get(7)?,
-            requests: row.get(8)?,
-            requests_per_second: row.get(9)?,
+            run: RunColumns::read(row)?,
+            tally: row.get("tally")?,
+            duration_ms: row.get("duration_ms")?,
+            requests: row.get("requests")?,
+            requests_per_second: row.get("requests_per_second")?,
         })
     }
 
     fn into_listing(self) -> Option<TestRunListing> {
-        let id = self.id;
-        let decoded = (|| {
-            let kind = SuiteType::parse(&self.kind)?;
-            Some(TestRunListing {
-                id,
-                suite_id: Uuid::parse_str(&self.suite_id).ok()?,
-                kind,
-                started_at: DateTime::from_timestamp_millis(self.started_at)?,
-                finished_at: DateTime::from_timestamp_millis(self.finished_at)?,
-                outcome: RunOutcome::parse(&self.outcome)?,
-                headline: self.headline(kind),
-                duration: self
-                    .duration_ms
-                    .map(|ms| Duration::from_millis(ms.max(0) as u64)),
-            })
-        })();
-        if decoded.is_none() {
-            tracing::warn!(id, "skipping undecodable test run");
-        }
-        decoded
-    }
-
-    fn headline(&self, kind: SuiteType) -> Option<RunHeadline> {
-        match kind {
+        let run = self.run.decode()?;
+        let headline = match run.kind {
             SuiteType::Api => self
                 .tally
                 .as_deref()
                 .and_then(|json| serde_json::from_str::<Tally>(json).ok())
                 .map(RunHeadline::Api),
-            SuiteType::Load => Some(RunHeadline::Load {
-                requests: self.requests?.max(0) as u64,
-                requests_per_second: self.requests_per_second?,
-            }),
-        }
+            SuiteType::Load => self.requests.zip(self.requests_per_second).map(
+                |(requests, requests_per_second)| RunHeadline::Load {
+                    requests: requests.max(0) as u64,
+                    requests_per_second,
+                },
+            ),
+        };
+        Some(TestRunListing {
+            id: run.id,
+            suite_id: run.suite_id,
+            kind: run.kind,
+            started_at: run.started_at,
+            finished_at: run.finished_at,
+            outcome: run.outcome,
+            headline,
+            duration: self
+                .duration_ms
+                .map(|ms| Duration::from_millis(ms.max(0) as u64)),
+        })
     }
 }
 
@@ -331,6 +367,14 @@ mod tests {
 
         let listed = store.test_runs(suite).unwrap();
         assert_eq!(listed[0].outcome, RunOutcome::Cancelled);
+        assert_eq!(
+            listed[0].headline,
+            Some(RunHeadline::Load {
+                requests: 400,
+                requests_per_second: 13.3,
+            })
+        );
+        assert_eq!(listed[0].duration, Some(Duration::from_millis(30_012)));
         let record = store.test_run(listed[0].id).unwrap().unwrap();
         let RunRecordSummary::Load(load) = &record.summary else {
             panic!("not a load run");

@@ -1,7 +1,7 @@
 //! A load test's load (virtual users or requests per second, capped by
 //! Settings › Requests), duration, request timeout and thresholds.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use domain::{
     settings::RequestSettings,
@@ -20,6 +20,19 @@ use crate::test_suite_view::{
 mod render;
 
 const NUMBER_WIDTH: Pixels = px(72.);
+
+/// The longest fixed duration that can be typed: 24 hours.
+const DURATION_SECONDS: NumberRule = NumberRule {
+    max: 86_400,
+    problem: "Enter seconds from 1 to 86400 (24 hours).",
+    ..NumberRule::FROM_ONE
+};
+
+const DURATION_MINUTES: NumberRule = NumberRule {
+    max: 1_440,
+    problem: "Enter minutes from 1 to 1440 (24 hours).",
+    ..NumberRule::FROM_ONE
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::test_suite_view) enum LoadKind {
@@ -111,21 +124,17 @@ impl LoadField {
 
     pub(in crate::test_suite_view) fn rule(self) -> NumberRule {
         match self {
-            Self::VirtualUsers
-            | Self::RequestsPerSecond
-            | Self::DurationSeconds
-            | Self::DurationMinutes => NumberRule::FROM_ONE,
+            Self::VirtualUsers | Self::RequestsPerSecond => NumberRule::FROM_ONE,
+            Self::DurationSeconds => DURATION_SECONDS,
+            Self::DurationMinutes => DURATION_MINUTES,
             Self::TimeoutMs | Self::WarningMs | Self::DangerMs => NumberRule::OPTIONAL_MS,
         }
     }
 
     /// The timeout falls back to the Requests settings' timeout.
-    pub(in crate::test_suite_view) fn placeholder(
-        self,
-        requests: &RequestSettings,
-    ) -> SharedString {
+    pub(in crate::test_suite_view) fn placeholder(self, timeout: Option<Duration>) -> SharedString {
         match self {
-            Self::TimeoutMs => requests.timeout().map_or("None".into(), |timeout| {
+            Self::TimeoutMs => timeout.map_or("None".into(), |timeout| {
                 timeout.as_millis().to_string().into()
             }),
             Self::VirtualUsers
@@ -238,6 +247,10 @@ pub(in crate::test_suite_view) fn thresholds_problem(test: &LoadTest) -> Option<
 }
 
 impl TestSuiteView {
+    fn draft_load(&self) -> Option<&LoadTest> {
+        self.draft.as_ref()?.load()
+    }
+
     fn load_page_mut(&mut self) -> Option<&mut LoadPage> {
         match &mut self.body {
             SuiteBody::Load(page) => Some(page),
@@ -254,7 +267,7 @@ impl TestSuiteView {
         cx: &mut Context<Self>,
     ) {
         self.finish_numbers(window, cx);
-        let Some(load) = self.draft.as_ref().and_then(|s| s.load()).map(|t| t.load) else {
+        let Some(load) = self.draft_load().map(|t| t.load) else {
             return;
         };
         self.commit(cx, |suite| {
@@ -272,12 +285,7 @@ impl TestSuiteView {
         cx: &mut Context<Self>,
     ) {
         self.finish_numbers(window, cx);
-        let Some(duration) = self
-            .draft
-            .as_ref()
-            .and_then(|s| s.load())
-            .map(|t| t.duration)
-        else {
+        let Some(duration) = self.draft_load().map(|t| t.duration) else {
             return;
         };
         let Some(page) = self.load_page_mut() else {
@@ -307,11 +315,7 @@ impl TestSuiteView {
         cx: &mut Context<Self>,
     ) {
         self.finish_numbers(window, cx);
-        let duration = self
-            .draft
-            .as_ref()
-            .and_then(|s| s.load())
-            .map(|t| t.duration);
+        let duration = self.draft_load().map(|t| t.duration);
         let Some(page) = self.load_page_mut() else {
             return;
         };
@@ -329,12 +333,7 @@ impl TestSuiteView {
     /// Picks the duration unit for a newly shown suite, and seconds when
     /// the duration is no longer whole minutes.
     pub(in crate::test_suite_view) fn sync_duration_unit(&mut self, new_suite: bool) {
-        let Some(duration) = self
-            .draft
-            .as_ref()
-            .and_then(|s| s.load())
-            .map(|t| t.duration)
-        else {
+        let Some(duration) = self.draft_load().map(|t| t.duration) else {
             return;
         };
         let Some(page) = self.load_page_mut() else {

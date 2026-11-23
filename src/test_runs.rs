@@ -74,7 +74,10 @@ impl RunState {
                 Arc::make_mut(progress).abandon(elapsed)
             }
             (Self::Load(progress), RunUpdate::Abandoned(elapsed)) => progress.abandon(elapsed),
-            _ => {}
+            (Self::Api(_), RunUpdate::Load(_)) | (Self::Load(_), RunUpdate::Api(_)) => {
+                debug_assert!(false, "a run got an update of another kind");
+                tracing::error!("ignoring a run update of another kind");
+            }
         }
     }
 }

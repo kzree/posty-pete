@@ -3,9 +3,9 @@
 //! options, load test, endpoint) reads, writes and describes itself in its
 //! own module.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
-use domain::{settings::RequestSettings, test_suite::TestSuite};
+use domain::test_suite::TestSuite;
 use gpui::{
     AppContext as _, Context, Entity, IntoElement, ParentElement, SharedString, Styled,
     Subscription, Window, div, px,
@@ -37,6 +37,7 @@ pub(super) enum NumberField {
 /// What a number field takes.
 pub(super) struct NumberRule {
     pub(super) min: u32,
+    pub(super) max: u32,
     /// Whether empty text stands for no value.
     pub(super) optional: bool,
     pub(super) problem: &'static str,
@@ -46,6 +47,7 @@ pub(super) struct NumberRule {
 impl NumberRule {
     pub(super) const FROM_ONE: Self = Self {
         min: 1,
+        max: u32::MAX,
         optional: false,
         problem: "Enter a whole number from 1.",
         placeholder: "1",
@@ -53,6 +55,7 @@ impl NumberRule {
 
     pub(super) const OPTIONAL_MS: Self = Self {
         min: 1,
+        max: u32::MAX,
         optional: true,
         problem: "Enter milliseconds from 1, or leave empty.",
         placeholder: "Off",
@@ -77,7 +80,9 @@ impl NumberField {
             return rule.optional.then_some(None);
         }
         let value = text.parse::<u32>().ok()?;
-        (value >= rule.min).then_some(Some(value))
+        (rule.min..=rule.max)
+            .contains(&value)
+            .then_some(Some(value))
     }
 
     /// What's wrong with `text`, if anything.
@@ -96,10 +101,10 @@ impl NumberField {
 
     /// What an empty input shows: for a field that falls back to another
     /// value, that value.
-    pub(super) fn placeholder(self, suite: &TestSuite, requests: &RequestSettings) -> SharedString {
+    pub(super) fn placeholder(self, suite: &TestSuite, timeout: Option<Duration>) -> SharedString {
         match self {
             Self::Api(field) => field.rule().placeholder.into(),
-            Self::Load(field) => field.placeholder(requests),
+            Self::Load(field) => field.placeholder(timeout),
             Self::Endpoint(_, field) => field.placeholder(suite),
         }
     }
@@ -209,9 +214,9 @@ impl TestSuiteView {
         let Some(draft) = self.draft.clone() else {
             return;
         };
-        let requests = AppSettings::get(cx).requests.clone();
+        let timeout = AppSettings::get(cx).requests.timeout();
         for number in self.body.number_inputs_mut() {
-            let text = number.field.placeholder(&draft, &requests);
+            let text = number.field.placeholder(&draft, timeout);
             if number.placeholder != text {
                 number.placeholder = text.clone();
                 number
@@ -322,6 +327,15 @@ mod tests {
             Some(None)
         );
         assert_eq!(NumberField::Load(LoadField::TimeoutMs).parse("0"), None);
+        let (seconds, minutes) = (
+            NumberField::Load(LoadField::DurationSeconds),
+            NumberField::Load(LoadField::DurationMinutes),
+        );
+        assert_eq!(seconds.parse("86400"), Some(Some(86_400)));
+        assert_eq!(seconds.parse("86401"), None);
+        assert_eq!(minutes.parse("1440"), Some(Some(1_440)));
+        assert_eq!(minutes.parse("4294967295"), None);
+        assert!(minutes.problem("1441").is_some());
         assert_eq!(
             NumberField::Load(LoadField::DangerMs).parse("750"),
             Some(Some(750))

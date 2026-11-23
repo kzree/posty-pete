@@ -72,7 +72,7 @@ fn endpoint_rows_show_shares_overrides_and_broken_references() {
                 "Ping".into(),
                 Some(HttpMethod::Get),
                 Some("Other".into()),
-                13,
+                12,
                 (false, false),
                 Some(ReferenceProblem::OtherCollection)
             ),

@@ -26,6 +26,7 @@ impl ApiField {
             Self::Repeat => NumberRule::FROM_ONE,
             Self::DelayMs => NumberRule {
                 min: 0,
+                max: u32::MAX,
                 optional: false,
                 problem: "Enter a whole number of milliseconds.",
                 placeholder: "0",

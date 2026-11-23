@@ -89,7 +89,7 @@ fn phase_icon(phase: LoadPhase, cx: &App) -> AnyElement {
             .xsmall()
             .text_color(theme.success)
             .into_any_element(),
-        LoadPhase::Stopped => Icon::new(IconName::Square)
+        LoadPhase::Stopped => Icon::new(IconName::Ban)
             .xsmall()
             .text_color(theme.muted_foreground)
             .into_any_element(),
