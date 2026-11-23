@@ -186,7 +186,8 @@ pub struct CommandState {
     pub can_go_forward: bool,
     /// The main pane shows a collection or one of its requests.
     pub in_collection: bool,
-    /// The main pane shows a test suite with steps or endpoints to run.
+    /// The main pane shows a test suite that can start: it has steps or
+    /// endpoints, and isn't a load test while another one runs.
     pub runnable_suite_shown: bool,
     /// The suite the main pane shows is running.
     pub suite_running: bool,

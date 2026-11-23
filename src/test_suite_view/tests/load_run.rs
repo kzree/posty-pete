@@ -123,3 +123,50 @@ fn a_narrow_window_scrolls_the_results_numbers_sideways(cx: &mut TestAppContext)
     assert!(max_offset(600., cx) > gpui::px(0.));
     assert_eq!(max_offset(1600., cx), gpui::px(0.));
 }
+
+#[gpui::test]
+fn another_load_run_disables_run_until_it_ends(cx: &mut TestAppContext) {
+    let f = fixture();
+    let suite = load_test(None, vec![load_endpoint(f.health, 1)]);
+    let (view, _, cx) = open(&f, &suite, cx);
+    let other = |name: Option<&str>, cx: &mut VisualTestContext| {
+        let name = name.map(SharedString::from);
+        view.update(cx, |view, cx| view.set_other_load_run(name, cx));
+    };
+
+    other(Some("Checkout load"), cx);
+    assert_eq!(
+        button(&view, cx),
+        RunButton::Disabled(
+            "“Checkout load” is running. Only one load test runs at a time.".into()
+        )
+    );
+    view.read_with(cx, |view, _| {
+        assert!(view.can_run());
+        assert!(!view.can_start());
+    });
+
+    other(Some("Checkout spike"), cx);
+    assert_eq!(
+        button(&view, cx),
+        RunButton::Disabled(
+            "“Checkout spike” is running. Only one load test runs at a time.".into()
+        )
+    );
+
+    other(None, cx);
+    assert_eq!(button(&view, cx), RunButton::Run);
+    assert!(view.read_with(cx, |view, _| view.can_start()));
+}
+
+#[gpui::test]
+fn api_suites_run_while_a_load_test_runs(cx: &mut TestAppContext) {
+    let f = fixture();
+    let suite = api_suite(None, vec![Step::new(f.health)]);
+    let (view, _, cx) = open(&f, &suite, cx);
+    view.update(cx, |view, cx| {
+        view.set_other_load_run(Some("Checkout load".into()), cx)
+    });
+    assert_eq!(button(&view, cx), RunButton::Run);
+    assert!(view.read_with(cx, |view, _| view.can_start()));
+}

@@ -4,7 +4,7 @@ use domain::{
     http::Client,
     test_suite::{RunContext, TestSuite},
 };
-use gpui::{Context, Window};
+use gpui::{Context, SharedString, Window};
 use uuid::Uuid;
 
 use super::{Workspace, show_error};
@@ -31,6 +31,8 @@ impl Workspace {
             TestRunsEvent::Changed(suite_id) => {
                 if self.test_suite_view.read(cx).id() == Some(*suite_id) {
                     self.sync_test_run(cx);
+                } else {
+                    self.sync_other_load_run(cx);
                 }
             }
             TestRunsEvent::Ended(run) => {
@@ -159,6 +161,21 @@ impl Workspace {
             view.set_load_run(load, cx);
             view.set_step_runs(step_runs, cx);
         });
+        self.sync_other_load_run(cx);
+    }
+
+    /// Tells the suite page which other load test runs, if any.
+    fn sync_other_load_run(&mut self, cx: &mut Context<Self>) {
+        let shown = self.test_suite_view.read(cx).id();
+        let name = self
+            .test_runs
+            .read(cx)
+            .running_load()
+            .filter(|&id| Some(id) != shown)
+            .and_then(|id| self.test_suites.read(cx).get(id))
+            .map(|suite| SharedString::from(suite.name.clone()));
+        self.test_suite_view
+            .update(cx, |view, cx| view.set_other_load_run(name, cx));
     }
 
     /// Stops and forgets the runs of deleted suites.

@@ -102,6 +102,8 @@ pub struct TestSuiteView {
     runs: Runs,
     /// Set by [`TestSuiteView::set_stopping`].
     stopping: bool,
+    /// Set by [`TestSuiteView::set_other_load_run`].
+    other_load_run: Option<SharedString>,
     /// What the suite's type shows below the header.
     body: SuiteBody,
     _subscriptions: Vec<Subscription>,
@@ -175,6 +177,7 @@ impl TestSuiteView {
             name,
             runs: Runs::default(),
             stopping: false,
+            other_load_run: None,
             body,
             _subscriptions: vec![name_sub, settings_sub],
         }

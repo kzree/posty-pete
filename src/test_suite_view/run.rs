@@ -18,14 +18,14 @@ use super::{
 };
 
 /// What the header's run button does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum RunButton {
     Run,
     Stop,
     /// Stop was pressed and the run hasn't ended yet.
     Stopping,
     /// With the reason it's disabled.
-    Disabled(&'static str),
+    Disabled(SharedString),
 }
 
 impl TestSuiteView {
@@ -69,13 +69,40 @@ impl TestSuiteView {
         })
     }
 
+    /// Whether the suite shown can start a run now: it has something to run
+    /// and isn't a load test waiting for another one to end.
+    pub fn can_start(&self) -> bool {
+        self.can_run() && self.blocking_load_run().is_none()
+    }
+
+    /// The name of the load test running, when it isn't this one; only one
+    /// load test runs at a time.
+    pub fn set_other_load_run(&mut self, name: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.other_load_run != name {
+            self.other_load_run = name;
+            cx.notify();
+        }
+    }
+
+    fn blocking_load_run(&self) -> Option<&SharedString> {
+        match self.body {
+            SuiteBody::Load(_) => self.other_load_run.as_ref(),
+            SuiteBody::Api(_) => None,
+        }
+    }
+
     pub(super) fn run_button(&self) -> RunButton {
         match &self.body {
             _ if self.is_running() && self.stopping => RunButton::Stopping,
             _ if self.is_running() => RunButton::Stop,
-            SuiteBody::Load(_) if !self.can_run() => RunButton::Disabled(LoadPage::RUN_DISABLED),
-            _ if !self.can_run() => RunButton::Disabled("Add a step to run the suite"),
-            _ => RunButton::Run,
+            SuiteBody::Load(_) if !self.can_run() => {
+                RunButton::Disabled(LoadPage::RUN_DISABLED.into())
+            }
+            _ if !self.can_run() => RunButton::Disabled("Add a step to run the suite".into()),
+            _ => match self.blocking_load_run() {
+                Some(name) => RunButton::Disabled(load_running_text(name)),
+                None => RunButton::Run,
+            },
         }
     }
 
@@ -105,6 +132,10 @@ impl TestSuiteView {
                 .disabled(true),
         }
     }
+}
+
+fn load_running_text(name: &str) -> SharedString {
+    format!("“{name}” is running. Only one load test runs at a time.").into()
 }
 
 /// The run's state, counts and time, above its steps.
