@@ -1,4 +1,4 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use chrono::{DateTime, Utc};
 use domain::{
@@ -39,6 +39,9 @@ pub enum RunState {
 enum RunUpdate {
     Api(RunEvent),
     Load(Arc<LoadSnapshot>),
+    /// The updates stopped before the last one; ends the run as cancelled
+    /// this long after it started.
+    Abandoned(Duration),
 }
 
 impl RunState {
@@ -67,6 +70,10 @@ impl RunState {
         match (self, update) {
             (Self::Api(progress), RunUpdate::Api(event)) => Arc::make_mut(progress).apply(event),
             (Self::Load(progress), RunUpdate::Load(snapshot)) => progress.apply(snapshot),
+            (Self::Api(progress), RunUpdate::Abandoned(elapsed)) => {
+                Arc::make_mut(progress).abandon(elapsed)
+            }
+            (Self::Load(progress), RunUpdate::Abandoned(elapsed)) => progress.abandon(elapsed),
             _ => {}
         }
     }
@@ -207,9 +214,11 @@ impl TestRuns {
                     this.on_update(suite_id, generation, update, cx);
                 });
                 if delivered.is_err() {
-                    break;
+                    return;
                 }
             }
+            this.update(cx, |this, cx| this.abandon(suite_id, generation, cx))
+                .ok();
         });
         self.single_steps.forget_suite(suite_id);
         self.runs.insert(
@@ -253,6 +262,20 @@ impl TestRuns {
         if let Some(ended) = ended {
             cx.emit(TestRunsEvent::Ended(ended));
         }
+    }
+
+    /// Ends the run if its updates stopped without the last one, e.g. after
+    /// a panic, so it doesn't stay running.
+    fn abandon(&mut self, suite_id: Uuid, generation: u64, cx: &mut Context<Self>) {
+        let Some(run) = self
+            .runs
+            .get(&suite_id)
+            .filter(|run| run.generation == generation && run.state.is_running())
+        else {
+            return;
+        };
+        let elapsed = (Utc::now() - run.started_at).to_std().unwrap_or_default();
+        self.on_update(suite_id, generation, RunUpdate::Abandoned(elapsed), cx);
     }
 
     /// Stops the suite's run; its last update ends it.

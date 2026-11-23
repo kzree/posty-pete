@@ -114,6 +114,22 @@ impl LoadProgress {
         self.snapshot = snapshot;
     }
 
+    /// Ends a run whose snapshots stopped before the last one, as cancelled
+    /// `elapsed` in, with the stats it last had.
+    pub fn abandon(&mut self, elapsed: Duration) {
+        if !self.is_running() {
+            return;
+        }
+        self.snapshot = Arc::new(LoadSnapshot {
+            elapsed,
+            end: Some(LoadEnd {
+                cancelled: true,
+                elapsed,
+            }),
+            ..(*self.snapshot).clone()
+        });
+    }
+
     /// What's left of a fixed duration; `None` until stopped.
     pub fn remaining(&self) -> Option<Duration> {
         let duration = self.info.duration?;
@@ -319,6 +335,29 @@ mod tests {
 
         Arc::make_mut(&mut progress.info).duration = None;
         assert_eq!(progress.remaining(), None);
+    }
+
+    #[test]
+    fn an_abandoned_run_ends_cancelled_with_its_last_stats() {
+        let suite = load_test(None, vec![load_endpoint(request_ref(), 1)]);
+        let mut progress = load_progress(suite.load().unwrap());
+        let mut snapshot = (*progress.snapshot).clone();
+        snapshot.elapsed = Duration::from_secs(2);
+        snapshot.total = load_stats(7, [1, 2, 3, 4]);
+        progress.apply(Arc::new(snapshot));
+
+        progress.abandon(Duration::from_secs(3));
+
+        let end = LoadEnd {
+            cancelled: true,
+            elapsed: Duration::from_secs(3),
+        };
+        assert_eq!(progress.end(), Some(end));
+        assert_eq!(progress.snapshot.elapsed, Duration::from_secs(3));
+        assert_eq!(progress.snapshot.total.requests, 7);
+
+        progress.abandon(Duration::from_secs(9));
+        assert_eq!(progress.end(), Some(end));
     }
 
     #[test]

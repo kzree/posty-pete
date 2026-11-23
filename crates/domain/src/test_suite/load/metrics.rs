@@ -8,7 +8,7 @@ use std::{
 use hdrhistogram::Histogram;
 use uuid::Uuid;
 
-use super::{Clamped, LoadEnd, LoadNote, LoadPlan, LoadSample, LoadSink, SampleOutcome};
+use super::{Clamped, LoadEnd, LoadNote, LoadPlan, LoadSample, LoadSink, SampleOutcome, lock};
 
 /// The recent window behind "Timing out" and the recent rate, in whole
 /// seconds; the current second counts, so it covers 4–5 s.
@@ -148,8 +148,8 @@ impl LoadCollector {
         let Some((_, series)) = self.endpoints.get(sample.endpoint) else {
             return;
         };
-        series.lock().unwrap().record(&sample, at);
-        self.total.lock().unwrap().record(&sample, at);
+        lock(series).record(&sample, at);
+        lock(&self.total).record(&sample, at);
     }
 
     pub(super) fn snapshot(&self) -> LoadSnapshot {
@@ -165,11 +165,11 @@ impl LoadCollector {
                 .iter()
                 .map(|(id, series)| EndpointStats {
                     id: *id,
-                    stats: series.lock().unwrap().stats(elapsed),
+                    stats: lock(series).stats(elapsed),
                 })
                 .collect(),
-            total: self.total.lock().unwrap().stats(elapsed),
-            notes: *self.notes.lock().unwrap(),
+            total: lock(&self.total).stats(elapsed),
+            notes: *lock(&self.notes),
             end,
         }
     }
@@ -181,7 +181,7 @@ impl LoadSink for LoadCollector {
     }
 
     fn note(&self, note: LoadNote) {
-        let mut notes = self.notes.lock().unwrap();
+        let mut notes = lock(&self.notes);
         match note {
             LoadNote::Clamped(clamped) => notes.clamped = Some(clamped),
             LoadNote::CantReachTargetRate { target, achieved } => {

@@ -176,6 +176,20 @@ impl RunProgress {
         }
     }
 
+    /// Ends a run whose events stopped before its last one, as cancelled
+    /// after `duration`, with the results it got.
+    pub fn abandon(&mut self, duration: Duration) {
+        if !self.is_running() {
+            return;
+        }
+        let summary = RunSummary {
+            tally: self.tally(),
+            duration,
+            ..RunSummary::default()
+        };
+        self.end(RunPhase::Cancelled, summary);
+    }
+
     fn end(&mut self, phase: RunPhase, summary: RunSummary) {
         self.phase = phase;
         self.running = None;
@@ -360,6 +374,30 @@ mod tests {
         assert_eq!(progress.phase(), &RunPhase::Cancelled);
         assert_eq!(progress.step(0, b.id), Some(StepProgress::NotRun));
         assert_eq!(progress.tally().passed, 1);
+    }
+
+    #[test]
+    fn an_abandoned_run_is_cancelled_with_its_results_so_far() {
+        let suite = api_steps(steps(2));
+        let (a, b) = (&suite.steps[0], &suite.steps[1]);
+        let mut progress = RunProgress::new(&suite);
+        progress.apply(RunEvent::Started {
+            steps: 2,
+            iterations: 1,
+        });
+        progress.apply(step_finished(0, 0, a, StepState::Failed));
+        progress.apply(started(0, 1, b));
+
+        progress.abandon(Duration::from_secs(3));
+
+        assert_eq!(progress.phase(), &RunPhase::Cancelled);
+        assert_eq!(progress.step(0, b.id), Some(StepProgress::NotRun));
+        let summary = progress.summary().unwrap();
+        assert_eq!(summary.tally, tally(0, 1, 0));
+        assert_eq!(summary.duration, Duration::from_secs(3));
+
+        progress.abandon(Duration::from_secs(9));
+        assert_eq!(progress.summary().unwrap().duration, Duration::from_secs(3));
     }
 
     #[test]

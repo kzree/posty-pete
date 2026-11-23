@@ -546,3 +546,19 @@ fn a_request_that_cant_be_built_fails_to_start() {
     assert_eq!(name, "Bad");
     assert!(message.contains("invalid header name"), "{message}");
 }
+
+#[test]
+fn a_lock_poisoned_by_a_panic_still_locks() {
+    let mutex = Arc::new(Mutex::new(1));
+    let poisoner = mutex.clone();
+    let panicked = thread::spawn(move || {
+        let _guard = poisoner.lock().unwrap();
+        panic!("poison the lock");
+    })
+    .join();
+
+    assert!(panicked.is_err());
+    assert!(mutex.is_poisoned());
+    *lock(&mutex) += 1;
+    assert_eq!(*lock(&mutex), 2);
+}

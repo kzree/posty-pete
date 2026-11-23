@@ -10,6 +10,8 @@ mod report;
 mod thresholds;
 mod weights;
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
 pub use engine::{LoadEnd, LoadNote, LoadSample, LoadSink, SampleOutcome, spawn_load_run};
 pub use live::{
     LatencyLevels, LoadProgress, LoadRow, LoadRunInfo, RunEndpoint, clock_text, length_text,
@@ -21,6 +23,11 @@ pub use plan::{Clamped, LoadLimits, LoadPlan, LoadStartError, PlannedEndpoint};
 pub use record::{LoadRunRecord, StoredEndpoint, StoredLatency, StoredLoadStats};
 pub use report::{LoadSnapshots, spawn_load_test};
 pub use thresholds::ThresholdLevel;
+
+/// Locks `mutex` even if a panic poisoned it, so the run still ends.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 #[cfg(test)]
 mod metrics_tests;

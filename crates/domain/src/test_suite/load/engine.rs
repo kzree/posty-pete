@@ -13,7 +13,7 @@ use std::{
 use futures::{channel::oneshot, future::join};
 use tokio::{task::JoinSet, time::Instant};
 
-use super::{Clamped, LoadPlan, weights::WeightedPicker};
+use super::{Clamped, LoadPlan, lock, weights::WeightedPicker};
 use crate::{
     http,
     test_suite::{LoadModel, RunHandle},
@@ -203,7 +203,7 @@ async fn watch_rate(shared: &Shared, target: u32, issued: &AtomicU64) {
 
 /// Sends one request to the next endpoint by weight and reports it.
 async fn send(shared: &Shared) {
-    let endpoint = shared.picker.lock().unwrap().pick();
+    let endpoint = lock(&shared.picker).pick();
     let plan = &shared.plan;
     let start = Instant::now();
     let (outcome, bytes) = match plan.endpoints[endpoint].request(&plan.client, plan.timeout) {
