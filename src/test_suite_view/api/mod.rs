@@ -12,7 +12,7 @@ use gpui_component::{ActiveTheme, v_flex};
 use uuid::Uuid;
 
 use super::{
-    SuiteTab, TestSuiteView,
+    TestSuiteView,
     number_field::{NumberField, NumberInput},
 };
 use options::{ApiField, DataFilePreview};
@@ -86,19 +86,9 @@ impl TestSuiteView {
         let Some(api) = suite.api() else {
             return div().into_any_element();
         };
-        let tabs = self.render_suite_tabs(cx);
-        if self.runs.tab == SuiteTab::Runs {
-            return v_flex()
-                .flex_1()
-                .min_h_0()
-                .child(tabs)
-                .child(self.render_runs(cx))
-                .into_any_element();
-        }
         v_flex()
             .flex_1()
             .min_h_0()
-            .child(tabs)
             .children(self.render_run_summary(cx))
             .child(self.render_options(&api.options, page, cx))
             .child(

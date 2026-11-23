@@ -18,17 +18,17 @@ mod render;
 /// endpoints) or its runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SuiteTab {
-    Steps,
+    Suite,
     Runs,
 }
 
 impl SuiteTab {
-    pub(super) const ALL: [Self; 2] = [Self::Steps, Self::Runs];
+    pub(super) const ALL: [Self; 2] = [Self::Suite, Self::Runs];
 
     pub(super) fn label(self, suite_type: SuiteType) -> &'static str {
         match (self, suite_type) {
-            (Self::Steps, SuiteType::Api) => "Steps",
-            (Self::Steps, SuiteType::Load) => "Endpoints",
+            (Self::Suite, SuiteType::Api) => "Steps",
+            (Self::Suite, SuiteType::Load) => "Endpoints",
             (Self::Runs, _) => "Runs",
         }
     }
@@ -120,7 +120,7 @@ pub(super) struct Runs {
 impl Default for Runs {
     fn default() -> Self {
         Self {
-            tab: SuiteTab::Steps,
+            tab: SuiteTab::Suite,
             listing: Listing::NotLoaded,
             opened: None,
         }

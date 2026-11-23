@@ -9,7 +9,7 @@ use gpui_component::v_flex;
 use uuid::Uuid;
 
 use super::{
-    SuiteTab, TestSuiteView,
+    TestSuiteView,
     number_field::{NumberField, NumberInput, NumberRule},
 };
 
@@ -143,19 +143,9 @@ impl TestSuiteView {
         if suite.load().is_none() {
             return div().into_any_element();
         }
-        let tabs = self.render_suite_tabs(cx);
-        if self.runs.tab == SuiteTab::Runs {
-            return v_flex()
-                .flex_1()
-                .min_h_0()
-                .child(tabs)
-                .child(self.render_runs(cx))
-                .into_any_element();
-        }
         v_flex()
             .flex_1()
             .min_h_0()
-            .child(tabs)
             .children(self.render_load_run(cx))
             .child(self.render_load_options(suite, page, cx))
             .child(self.render_endpoints(suite, page, cx))

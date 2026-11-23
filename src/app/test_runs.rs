@@ -99,7 +99,7 @@ impl Workspace {
             runs.run_api(run.suite_id, run.client, suite, run.context, cx)
         });
         self.test_suite_view
-            .update(cx, |view, cx| view.show_tab(SuiteTab::Steps, cx));
+            .update(cx, |view, cx| view.show_tab(SuiteTab::Suite, cx));
         cx.notify();
     }
 

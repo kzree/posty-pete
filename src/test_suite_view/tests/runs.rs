@@ -279,7 +279,7 @@ fn a_failed_runs_list_retries(cx: &mut TestAppContext) {
     assert_eq!(*seen.borrow(), [Seen::LoadRuns, Seen::LoadRuns]);
 
     fail(cx);
-    view.update(cx, |view, cx| view.show_tab(SuiteTab::Steps, cx));
+    view.update(cx, |view, cx| view.show_tab(SuiteTab::Suite, cx));
     view.update(cx, |view, cx| view.show_tab(SuiteTab::Runs, cx));
     assert_eq!(
         *seen.borrow(),

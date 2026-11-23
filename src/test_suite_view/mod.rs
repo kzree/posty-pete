@@ -426,9 +426,10 @@ impl TestSuiteView {
     }
 
     fn render_suite(&self, suite: &TestSuite, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = match &self.body {
-            SuiteBody::Api(page) => self.render_api_body(suite, page, cx),
-            SuiteBody::Load(page) => self.render_load_body(suite, page, cx),
+        let body = match (&self.body, self.runs.tab) {
+            (_, SuiteTab::Runs) => self.render_runs(cx),
+            (SuiteBody::Api(page), SuiteTab::Suite) => self.render_api_body(suite, page, cx),
+            (SuiteBody::Load(page), SuiteTab::Suite) => self.render_load_body(suite, page, cx),
         };
         v_flex()
             .id("test-suite-view")
@@ -436,7 +437,13 @@ impl TestSuiteView {
             .aria_label(type_label(suite.suite_type()))
             .size_full()
             .child(self.render_header(suite, cx))
-            .child(body)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.render_suite_tabs(cx))
+                    .child(body),
+            )
     }
 }
 

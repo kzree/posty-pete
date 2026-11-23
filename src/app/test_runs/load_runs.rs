@@ -77,7 +77,7 @@ impl Workspace {
             .update(cx, |runs, cx| runs.run_load(suite_id, plan, cx));
         if started {
             self.test_suite_view
-                .update(cx, |view, cx| view.show_tab(SuiteTab::Steps, cx));
+                .update(cx, |view, cx| view.show_tab(SuiteTab::Suite, cx));
             cx.notify();
         }
     }
