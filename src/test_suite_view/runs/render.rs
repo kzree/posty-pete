@@ -1,4 +1,4 @@
-use domain::test_suite::{RunHeadline, RunOutcome, RunRecordSummary, TestRunListing};
+use domain::test_suite::{RunHeadline, RunOutcome, TestRunListing};
 use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
     StatefulInteractiveElement, Styled, div, px,
@@ -18,7 +18,7 @@ use super::{
 };
 use crate::{
     settings::AppSettings,
-    test_suite_view::{TestSuiteView, load::live::rate_text, run::tally_text},
+    test_suite_view::{TestSuiteView, load, run::tally_text},
 };
 
 impl TestSuiteView {
@@ -98,12 +98,9 @@ impl TestSuiteView {
 
     /// The opened run's body, as its suite type shows runs.
     fn render_past_body(&self, loaded: &LoadedRun, cx: &mut Context<Self>) -> AnyElement {
-        match (&loaded.record.summary, &loaded.progress, self.body.api()) {
-            (RunRecordSummary::Api(api), PastProgress::Api(past), Some(page)) => {
-                self.render_api_past_run(&loaded.record, api, past, page, cx)
-            }
-            (_, PastProgress::Load(progress), _) => self.render_load_past_run(progress, cx),
-            _ => message("Couldn't load the run.", cx),
+        match &loaded.progress {
+            PastProgress::Api(past) => self.render_api_past_run(past, cx),
+            PastProgress::Load(progress) => self.render_load_past_run(progress, cx),
         }
     }
 
@@ -121,7 +118,7 @@ impl TestSuiteView {
             PastRun::Loaded(loaded) => (
                 Some(SharedString::from(format!(
                     "Run from {}",
-                    started_label_now(loaded.record.started_at)
+                    started_label_now(loaded.started_at)
                 ))),
                 self.render_past_body(loaded, cx),
             ),
@@ -179,19 +176,7 @@ fn headline_text(headline: RunHeadline, cx: &App) -> AnyElement {
         RunHeadline::Load {
             requests,
             requests_per_second,
-        } => {
-            let requests = match requests {
-                1 => "1 request".into(),
-                n => format!("{n} requests"),
-            };
-            div()
-                .text_color(cx.theme().muted_foreground)
-                .child(format!(
-                    "{requests} · {} req/s",
-                    rate_text(requests_per_second)
-                ))
-                .into_any_element()
-        }
+        } => load::run_headline(requests, requests_per_second, cx).into_any_element(),
     }
 }
 

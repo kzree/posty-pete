@@ -20,6 +20,8 @@ pub(super) mod live;
 pub(super) mod options;
 mod past_run;
 
+pub(super) use past_run::run_headline;
+
 pub(super) const ORDER_PROBLEM: &str = "Danger must be at least the warning time.";
 
 pub(super) struct LoadPage {

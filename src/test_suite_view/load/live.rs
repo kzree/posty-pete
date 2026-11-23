@@ -3,8 +3,11 @@
 
 use std::time::Duration;
 
-use domain::test_suite::{
-    LoadModel, LoadProgress, LoadRow, ThresholdLevel, clock_text, load_text, load_unit,
+use domain::{
+    test_suite::{
+        LoadModel, LoadProgress, LoadRow, ThresholdLevel, clock_text, load_text, load_unit,
+    },
+    text::count_text,
 };
 use gpui::{App, Context, Hsla};
 use gpui_component::ActiveTheme;
@@ -130,10 +133,7 @@ pub(in crate::test_suite_view) fn rate_summary(progress: &LoadProgress) -> Strin
 
 /// "1 request", "1234 requests".
 pub(in crate::test_suite_view) fn requests_text(progress: &LoadProgress) -> String {
-    match progress.snapshot.total.requests {
-        1 => "1 request".into(),
-        n => format!("{n} requests"),
-    }
+    count_text(progress.snapshot.total.requests, "request", "requests")
 }
 
 /// What the engine said: the load was capped, or the rate falls short.

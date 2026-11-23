@@ -4,13 +4,13 @@
 use std::time::Duration;
 
 use domain::test_suite::{
-    ApiRunRecord, RunOutcome, RunProgress, StepProgress, StepState, TestRunRecord, duration_text,
+    ApiRunRecord, RunOutcome, RunProgress, StepProgress, StepState, duration_text,
 };
 use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div};
 use gpui_component::{ActiveTheme, Icon, Sizable, v_flex};
 use uuid::Uuid;
 
-use super::{ApiPage, run::ShownRun, step_details::render::details_pane, steps::render_past_row};
+use super::{run::ShownRun, step_details::render::details_pane, steps::render_past_row};
 use crate::test_suite_view::{
     TestSuiteView,
     run::summary_bar,
@@ -59,10 +59,7 @@ impl TestSuiteView {
 
     pub(in crate::test_suite_view) fn render_api_past_run(
         &self,
-        record: &TestRunRecord,
-        api: &ApiRunRecord,
         past: &ApiPast,
-        page: &ApiPage,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
@@ -92,7 +89,8 @@ impl TestSuiteView {
         );
         let result = shown_step
             .and_then(|id| steps.iter().find(|step| step.id == id))
-            .map(|step| {
+            .zip(self.body.api())
+            .map(|(step, page)| {
                 details_pane(cx)
                     .child(self.render_details_header(step.id, step.name.clone(), true, page, cx))
                     .child(self.render_result(step.id, shown, page, cx))
@@ -100,9 +98,9 @@ impl TestSuiteView {
         v_flex()
             .flex_1()
             .min_h_0()
-            .child(past_summary(record, api, cx))
+            .child(past_summary(past, cx))
             .children(
-                kept_iterations_note(api)
+                kept_iterations_note(&past.record)
                     .map(|note| div().mx_4().mb_2().text_xs().text_color(muted).child(note)),
             )
             .child(
@@ -120,17 +118,14 @@ impl TestSuiteView {
 }
 
 /// The run's outcome, counts and time.
-fn past_summary(
-    record: &TestRunRecord,
-    api: &ApiRunRecord,
-    cx: &mut Context<TestSuiteView>,
-) -> impl IntoElement {
-    let (icon, color) = outcome_look(record.outcome, cx);
-    let status: SharedString = match (&api.data_file_error, record.outcome) {
+fn past_summary(past: &ApiPast, cx: &mut Context<TestSuiteView>) -> impl IntoElement {
+    let (outcome, api) = (past.outcome, &past.record);
+    let (icon, color) = outcome_look(outcome, cx);
+    let status: SharedString = match (&api.data_file_error, outcome) {
         (Some(error), RunOutcome::Error) => error.clone().into(),
-        _ => outcome_word(record.outcome).into(),
+        _ => outcome_word(outcome).into(),
     };
-    let started = record.outcome != RunOutcome::Error;
+    let started = outcome != RunOutcome::Error;
     summary_bar(
         Icon::new(icon)
             .xsmall()

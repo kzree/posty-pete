@@ -2,8 +2,8 @@ use chrono::{DateTime, Local, TimeZone, Utc};
 use domain::{
     history::day_label,
     test_suite::{
-        LoadProgress, RunOutcome, RunProgress, RunRecordSummary, SuiteType, TestRunListing,
-        TestRunRecord, duration_text,
+        ApiRunRecord, LoadProgress, RunOutcome, RunProgress, RunRecordSummary, SuiteType,
+        TestRunListing, TestRunRecord, duration_text,
     },
 };
 use gpui::{App, Context, Hsla, SharedString};
@@ -56,7 +56,7 @@ pub(super) enum PastRun {
 /// A saved run, with what the live run view needs to show it.
 #[derive(Debug)]
 pub(super) struct LoadedRun {
-    pub(super) record: TestRunRecord,
+    pub(super) started_at: DateTime<Utc>,
     pub(super) progress: PastProgress,
 }
 
@@ -69,6 +69,8 @@ pub(super) enum PastProgress {
 
 #[derive(Debug)]
 pub(super) struct ApiPast {
+    pub(super) outcome: RunOutcome,
+    pub(super) record: ApiRunRecord,
     pub(super) progress: RunProgress,
     /// The iteration (0-based) whose results the steps show.
     pub(super) iteration: usize,
@@ -78,17 +80,23 @@ pub(super) struct ApiPast {
 
 impl LoadedRun {
     fn new(record: TestRunRecord) -> Self {
-        let progress = match &record.summary {
+        let outcome = record.outcome;
+        let progress = match record.summary {
             RunRecordSummary::Api(api) => PastProgress::Api(Box::new(ApiPast {
-                progress: RunProgress::from_record(record.outcome, api),
+                outcome,
+                progress: RunProgress::from_record(outcome, &api),
+                record: api,
                 iteration: 0,
                 selected_step: None,
             })),
             RunRecordSummary::Load(load) => {
-                PastProgress::Load(LoadProgress::from_record(record.outcome, load))
+                PastProgress::Load(LoadProgress::from_record(outcome, &load))
             }
         };
-        Self { record, progress }
+        Self {
+            started_at: record.started_at,
+            progress,
+        }
     }
 }
 

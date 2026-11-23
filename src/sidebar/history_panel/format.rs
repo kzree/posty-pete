@@ -2,7 +2,10 @@ use chrono::{Local, NaiveDate};
 use gpui::ParentElement;
 use gpui_component::{Sizable, tag::Tag};
 
-use domain::history::{HistorySummary, Outcome};
+use domain::{
+    history::{HistorySummary, Outcome},
+    text::count_text,
+};
 
 use crate::ui::status_tag::status_tag;
 
@@ -19,8 +22,7 @@ pub(super) fn local_day(entry: &HistorySummary) -> NaiveDate {
 pub(super) fn request_count(count: usize) -> String {
     match count {
         0 => "No requests".to_string(),
-        1 => "1 request".to_string(),
-        n => format!("{n} requests"),
+        n => count_text(n as u64, "request", "requests"),
     }
 }
 

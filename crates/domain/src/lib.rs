@@ -27,5 +27,6 @@ pub mod settings;
 pub mod settings_index;
 pub mod store;
 pub mod test_suite;
+pub mod text;
 pub mod url_scheme;
 pub mod variables;
