@@ -19,29 +19,6 @@ fn test(suite: &TestSuite) -> LoadTest {
     suite.load().unwrap().clone()
 }
 
-fn number(
-    view: &Entity<TestSuiteView>,
-    field: NumberField,
-    cx: &mut VisualTestContext,
-) -> Entity<InputState> {
-    view.read_with(cx, |view, _| view.number_input(field).unwrap())
-}
-
-fn text(input: &Entity<InputState>, cx: &mut VisualTestContext) -> String {
-    input.read_with(cx, |input, _| input.value().to_string())
-}
-
-fn placeholder(input: &Entity<InputState>, cx: &mut VisualTestContext) -> String {
-    input.read_with(cx, |input, _| {
-        input.presentation().placeholder().to_string()
-    })
-}
-
-fn settle(cx: &mut VisualTestContext) {
-    cx.executor().advance_clock(SAVE_DELAY);
-    cx.run_until_parked();
-}
-
 #[gpui::test]
 fn switching_the_load_kind_keeps_the_number(cx: &mut TestAppContext) {
     let f = fixture();

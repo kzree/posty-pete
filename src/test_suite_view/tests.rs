@@ -15,6 +15,7 @@ use super::{
         step_details::Target,
         steps::step_rows,
     },
+    number_field::NumberField,
     *,
 };
 use crate::test_support::{open_view, type_into};
@@ -360,6 +361,29 @@ fn input(
 ) -> Entity<InputState> {
     view.read_with(cx, |view, _| view.field_input(target, field))
         .unwrap()
+}
+
+fn number(
+    view: &Entity<TestSuiteView>,
+    field: NumberField,
+    cx: &mut VisualTestContext,
+) -> Entity<InputState> {
+    view.read_with(cx, |view, _| view.number_input(field).unwrap())
+}
+
+fn text(input: &Entity<InputState>, cx: &mut VisualTestContext) -> String {
+    input.read_with(cx, |input, _| input.value().to_string())
+}
+
+fn placeholder(input: &Entity<InputState>, cx: &mut VisualTestContext) -> String {
+    input.read_with(cx, |input, _| {
+        input.presentation().placeholder().to_string()
+    })
+}
+
+fn settle(cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(SAVE_DELAY);
+    cx.run_until_parked();
 }
 
 fn suite_with_checks(f: &Fixture, checks: Vec<Check>) -> (TestSuite, Uuid) {

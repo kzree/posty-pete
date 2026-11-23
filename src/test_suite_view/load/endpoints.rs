@@ -330,28 +330,11 @@ fn render_row(
     cx: &mut Context<TestSuiteView>,
 ) -> AnyElement {
     let theme = cx.theme();
-    let (muted, danger, hover) = (theme.muted_foreground, theme.danger, theme.list_hover);
+    let (danger, hover, radius) = (theme.danger, theme.list_hover, theme.radius);
     let id = row.id;
-    let leading = render_request_leading(&row.columns, cx);
-    let details = render_request_details(&row.columns, cx);
     let name = row.columns.name.clone();
-    let [weight, warning_ms, danger_ms] =
-        endpoint_fields(id).map(|field| number_input(&page.numbers, field));
-    let mut problems: Vec<&'static str> = [weight, warning_ms, danger_ms]
-        .into_iter()
-        .flatten()
-        .filter_map(|number| number.field.problem(&number.input.read(cx).value()))
-        .collect();
-    problems.dedup();
-    if row.out_of_order {
-        problems.push(ORDER_PROBLEM);
-    }
-    let cell = |number: Option<&NumberInput>, label: String| {
-        div()
-            .w(NUMBER_WIDTH)
-            .flex_none()
-            .children(number.map(|number| Input::new(&number.input).small().aria_label(label)))
-    };
+    let numbers = endpoint_fields(id).map(|field| number_input(&page.numbers, field));
+    let problems = row_problems(numbers, row.out_of_order, cx);
     let menu_view = view.clone();
     let context_view = view.clone();
     let menu_row = row.clone();
@@ -363,42 +346,14 @@ fn render_row(
         .px_2()
         .py_1p5()
         .gap_0p5()
-        .rounded(theme.radius)
+        .rounded(radius)
         .hover(move |style| style.bg(hover))
         .child(
             h_flex()
                 .gap_2()
                 .text_sm()
-                .child(leading)
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().min_w_0().truncate().child(name.clone()))
-                        .child(details),
-                )
-                .when(row.columns.problem.is_some(), |this| {
-                    this.child(
-                        Button::new(("load-test-endpoint-repoint", index))
-                            .outline()
-                            .xsmall()
-                            .label("Choose request…")
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.pick_endpoint_request(id, window, cx)
-                            })),
-                    )
-                })
-                .child(cell(weight, format!("Weight of “{name}”")))
-                .child(
-                    div()
-                        .w(SHARE_WIDTH)
-                        .flex_none()
-                        .text_xs()
-                        .text_color(muted)
-                        .child(format!("{}%", row.share)),
-                )
-                .child(cell(warning_ms, format!("Warning ms of “{name}”")))
-                .child(cell(danger_ms, format!("Danger ms of “{name}”")))
+                .children(render_request_cells(index, &row, cx))
+                .children(render_number_cells(&row, numbers, cx))
                 .child(
                     Button::new(("load-test-endpoint-menu", index))
                         .ghost()
@@ -418,6 +373,84 @@ fn render_row(
             row_menu(menu, &context_view, &context_row, index, count, cx)
         })
         .into_any_element()
+}
+
+/// The row's input problems, each once, then the threshold order.
+fn row_problems(
+    numbers: [Option<&NumberInput>; 3],
+    out_of_order: bool,
+    cx: &App,
+) -> Vec<&'static str> {
+    let mut problems: Vec<&'static str> = numbers
+        .into_iter()
+        .flatten()
+        .filter_map(|number| number.field.problem(&number.input.read(cx).value()))
+        .collect();
+    problems.dedup();
+    if out_of_order {
+        problems.push(ORDER_PROBLEM);
+    }
+    problems
+}
+
+/// The request's method, name and details, then a way to repoint it when
+/// it's broken.
+fn render_request_cells(
+    index: usize,
+    row: &EndpointRow,
+    cx: &mut Context<TestSuiteView>,
+) -> Vec<AnyElement> {
+    let id = row.id;
+    let mut cells = vec![
+        render_request_leading(&row.columns, cx).into_any_element(),
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .child(div().min_w_0().truncate().child(row.columns.name.clone()))
+            .child(render_request_details(&row.columns, cx))
+            .into_any_element(),
+    ];
+    if row.columns.problem.is_some() {
+        cells.push(
+            Button::new(("load-test-endpoint-repoint", index))
+                .outline()
+                .xsmall()
+                .label("Choose request…")
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.pick_endpoint_request(id, window, cx)
+                }))
+                .into_any_element(),
+        );
+    }
+    cells
+}
+
+/// Weight, share and the two threshold inputs.
+fn render_number_cells(
+    row: &EndpointRow,
+    [weight, warning_ms, danger_ms]: [Option<&NumberInput>; 3],
+    cx: &App,
+) -> [AnyElement; 4] {
+    let name = &row.columns.name;
+    let cell = |number: Option<&NumberInput>, label: String| {
+        div()
+            .w(NUMBER_WIDTH)
+            .flex_none()
+            .children(number.map(|number| Input::new(&number.input).small().aria_label(label)))
+            .into_any_element()
+    };
+    [
+        cell(weight, format!("Weight of “{name}”")),
+        div()
+            .w(SHARE_WIDTH)
+            .flex_none()
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .child(format!("{}%", row.share))
+            .into_any_element(),
+        cell(warning_ms, format!("Warning ms of “{name}”")),
+        cell(danger_ms, format!("Danger ms of “{name}”")),
+    ]
 }
 
 fn row_menu(

@@ -53,36 +53,19 @@ pub(in crate::test_suite_view) fn render_progress(
     phase: LoadPhase,
     cx: &App,
 ) -> AnyElement {
-    let theme = cx.theme();
-    let muted = theme.muted_foreground;
-    let icon = match phase {
-        LoadPhase::Running | LoadPhase::Stopping => {
-            Spinner::new().xsmall().color(muted).into_any_element()
-        }
-        LoadPhase::Finished => Icon::new(IconName::CircleCheck)
-            .xsmall()
-            .text_color(theme.success)
-            .into_any_element(),
-        LoadPhase::Stopped => Icon::new(IconName::Square)
-            .xsmall()
-            .text_color(muted)
-            .into_any_element(),
-    };
-    let status = summary_bar(icon, phase.label().into(), None, Some(time_text(run)), cx)
-        .child(rate_summary(run))
-        .child(div().text_color(muted).child(requests_text(run)));
-    let warning = theme.warning;
-    let notes = notes(run).into_iter().map(move |text| {
-        h_flex()
-            .gap_1p5()
-            .text_xs()
-            .child(
-                Icon::new(IconName::TriangleAlert)
-                    .xsmall()
-                    .text_color(warning),
-            )
-            .child(text)
-    });
+    let status = summary_bar(
+        phase_icon(phase, cx),
+        phase.label().into(),
+        None,
+        Some(time_text(run)),
+        cx,
+    )
+    .child(rate_summary(run))
+    .child(
+        div()
+            .text_color(cx.theme().muted_foreground)
+            .child(requests_text(run)),
+    );
     v_flex()
         .id("load-test-live")
         .role(Role::Group)
@@ -90,9 +73,45 @@ pub(in crate::test_suite_view) fn render_progress(
         .flex_none()
         .pb_2()
         .child(status)
-        .child(v_flex().mx_4().gap_1().children(notes))
+        .child(render_notes(run, cx))
         .child(render_table(run, cx))
         .into_any_element()
+}
+
+fn phase_icon(phase: LoadPhase, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    match phase {
+        LoadPhase::Running | LoadPhase::Stopping => Spinner::new()
+            .xsmall()
+            .color(theme.muted_foreground)
+            .into_any_element(),
+        LoadPhase::Finished => Icon::new(IconName::CircleCheck)
+            .xsmall()
+            .text_color(theme.success)
+            .into_any_element(),
+        LoadPhase::Stopped => Icon::new(IconName::Square)
+            .xsmall()
+            .text_color(theme.muted_foreground)
+            .into_any_element(),
+    }
+}
+
+fn render_notes(run: &LoadProgress, cx: &App) -> impl IntoElement {
+    let warning = cx.theme().warning;
+    v_flex()
+        .mx_4()
+        .gap_1()
+        .children(notes(run).into_iter().map(move |text| {
+            h_flex()
+                .gap_1p5()
+                .text_xs()
+                .child(
+                    Icon::new(IconName::TriangleAlert)
+                        .xsmall()
+                        .text_color(warning),
+                )
+                .child(text)
+        }))
 }
 
 fn render_table(run: &LoadProgress, cx: &App) -> impl IntoElement {

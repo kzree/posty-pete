@@ -13,23 +13,6 @@ fn endpoints(suite: &TestSuite) -> &[LoadEndpoint] {
     &suite.load().unwrap().endpoints
 }
 
-fn number(
-    view: &Entity<TestSuiteView>,
-    field: NumberField,
-    cx: &mut VisualTestContext,
-) -> Entity<InputState> {
-    view.read_with(cx, |view, _| view.number_input(field).unwrap())
-}
-
-fn text(input: &Entity<InputState>, cx: &mut VisualTestContext) -> String {
-    input.read_with(cx, |input, _| input.value().to_string())
-}
-
-fn settle(cx: &mut VisualTestContext) {
-    cx.executor().advance_clock(SAVE_DELAY);
-    cx.run_until_parked();
-}
-
 #[test]
 fn endpoint_rows_show_shares_overrides_and_broken_references() {
     let f = fixture();
