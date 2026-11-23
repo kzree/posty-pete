@@ -7,7 +7,10 @@ use domain::{
 };
 
 use super::*;
-use crate::test_suite_view::{api::options::PreviewState, number_field::NumberField};
+use crate::test_suite_view::{
+    api::options::{ApiField, PreviewState},
+    number_field::NumberField,
+};
 
 fn options(suite: &TestSuite) -> &ApiOptions {
     let api = suite.api().unwrap();
@@ -36,8 +39,8 @@ fn repeat_and_delay_save_after_typing_pauses(cx: &mut TestAppContext) {
     let suite = api_suite(Some(f.collection.id), Vec::new());
     let (view, events, cx) = open(&f, &suite, cx);
     let (repeat, delay) = (
-        option_input(&view, NumberField::Repeat, cx),
-        option_input(&view, NumberField::DelayMs, cx),
+        option_input(&view, NumberField::Api(ApiField::Repeat), cx),
+        option_input(&view, NumberField::Api(ApiField::DelayMs), cx),
     );
     assert_eq!(input_text(&repeat, cx), "1");
     assert_eq!(input_text(&delay, cx), "0");
@@ -69,8 +72,8 @@ fn a_reload_while_typing_keeps_the_typed_option(cx: &mut TestAppContext) {
     let f = fixture();
     let suite = api_suite(Some(f.collection.id), Vec::new());
     let (view, events, cx) = open(&f, &suite, cx);
-    let repeat = option_input(&view, NumberField::Repeat, cx);
-    let delay = option_input(&view, NumberField::DelayMs, cx);
+    let repeat = option_input(&view, NumberField::Api(ApiField::Repeat), cx);
+    let delay = option_input(&view, NumberField::Api(ApiField::DelayMs), cx);
     type_into(&repeat, "5", cx);
 
     let mut stored = suite.clone();
@@ -101,7 +104,7 @@ fn a_reload_keeps_text_that_isnt_a_value_yet(cx: &mut TestAppContext) {
     let f = fixture();
     let suite = api_suite(Some(f.collection.id), Vec::new());
     let (view, _, cx) = open(&f, &suite, cx);
-    let repeat = option_input(&view, NumberField::Repeat, cx);
+    let repeat = option_input(&view, NumberField::Api(ApiField::Repeat), cx);
     let name = view.read_with(cx, |view, _| view.name.clone());
     type_into(&repeat, "", cx);
     type_into(&name, " ", cx);

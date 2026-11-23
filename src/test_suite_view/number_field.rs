@@ -1,14 +1,11 @@
 //! Whole-number fields typed into the suite, saved after the save delay
-//! like the name: an API suite's repeat and delay, a load test's load,
-//! duration, timeout and thresholds, and an endpoint's weight and threshold
-//! override.
+//! like the name: their inputs, parsing and sync. Each kind of field (API
+//! options, load test, endpoint) reads, writes and describes itself in its
+//! own module.
 
 use std::sync::Arc;
 
-use domain::{
-    settings::RequestSettings,
-    test_suite::{self, ApiOptions, TestSuite},
-};
+use domain::{settings::RequestSettings, test_suite::TestSuite};
 use gpui::{
     AppContext as _, Context, Entity, IntoElement, ParentElement, SharedString, Styled,
     Subscription, Window, div, px,
@@ -22,72 +19,52 @@ use gpui_component::{
 use uuid::Uuid;
 
 use super::{
-    TestSuiteView, load,
+    TestSuiteView,
+    api::options::ApiField,
+    load::{EndpointField, options::LoadField},
     typed::{FieldKey, TypedEdit},
 };
 use crate::settings::AppSettings;
 
-/// A number field of the suite, or of one of its items (with the item's id).
+/// A number field of the suite, or of one of its endpoints (with its id).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum NumberField {
-    Repeat,
-    DelayMs,
-    VirtualUsers,
-    RequestsPerSecond,
-    DurationSeconds,
-    DurationMinutes,
-    TimeoutMs,
-    WarningMs,
-    DangerMs,
-    EndpointWeight(Uuid),
-    EndpointWarningMs(Uuid),
-    EndpointDangerMs(Uuid),
+    Api(ApiField),
+    Load(LoadField),
+    Endpoint(Uuid, EndpointField),
 }
 
 /// What a number field takes.
-struct NumberRule {
-    min: u32,
+pub(super) struct NumberRule {
+    pub(super) min: u32,
     /// Whether empty text stands for no value.
-    optional: bool,
-    problem: &'static str,
-    placeholder: &'static str,
+    pub(super) optional: bool,
+    pub(super) problem: &'static str,
+    pub(super) placeholder: &'static str,
+}
+
+impl NumberRule {
+    pub(super) const FROM_ONE: Self = Self {
+        min: 1,
+        optional: false,
+        problem: "Enter a whole number from 1.",
+        placeholder: "1",
+    };
+
+    pub(super) const OPTIONAL_MS: Self = Self {
+        min: 1,
+        optional: true,
+        problem: "Enter milliseconds from 1, or leave empty.",
+        placeholder: "Off",
+    };
 }
 
 impl NumberField {
     fn rule(self) -> NumberRule {
         match self {
-            Self::Repeat => NumberRule {
-                min: 1,
-                optional: false,
-                problem: "Enter a whole number from 1.",
-                placeholder: "1",
-            },
-            Self::DelayMs => NumberRule {
-                min: 0,
-                optional: false,
-                problem: "Enter a whole number of milliseconds.",
-                placeholder: "0",
-            },
-            Self::EndpointWeight(_)
-            | Self::VirtualUsers
-            | Self::RequestsPerSecond
-            | Self::DurationSeconds
-            | Self::DurationMinutes => NumberRule {
-                min: 1,
-                optional: false,
-                problem: "Enter a whole number from 1.",
-                placeholder: "1",
-            },
-            Self::TimeoutMs
-            | Self::WarningMs
-            | Self::DangerMs
-            | Self::EndpointWarningMs(_)
-            | Self::EndpointDangerMs(_) => NumberRule {
-                min: 1,
-                optional: true,
-                problem: "Enter milliseconds from 1, or leave empty.",
-                placeholder: "Off",
-            },
+            Self::Api(field) => field.rule(),
+            Self::Load(field) => field.rule(),
+            Self::Endpoint(_, field) => field.rule(),
         }
     }
 
@@ -111,57 +88,30 @@ impl NumberField {
     /// The field's value in `suite`; `None` when the suite has no such field.
     pub(super) fn value(self, suite: &TestSuite) -> Option<Option<u32>> {
         match self {
-            Self::Repeat | Self::DelayMs => {
-                let options = &suite.api()?.options;
-                Some(Some(match self {
-                    Self::Repeat => options.repeat,
-                    _ => options.delay_ms,
-                }))
-            }
-            Self::EndpointWeight(_) | Self::EndpointWarningMs(_) | Self::EndpointDangerMs(_) => {
-                load::endpoint_number(self, suite)
-            }
-            _ => load::options::load_number(self, suite),
+            Self::Api(field) => field.value(suite),
+            Self::Load(field) => field.value(suite),
+            Self::Endpoint(id, field) => field.value(id, suite),
         }
     }
 
     /// What an empty input shows: for a field that falls back to another
     /// value, that value.
     pub(super) fn placeholder(self, suite: &TestSuite, requests: &RequestSettings) -> SharedString {
-        let fallback =
-            |ms: Option<u32>| ms.map_or(SharedString::from("Off"), |ms| ms.to_string().into());
-        let thresholds = suite.load().map(|test| test.thresholds).unwrap_or_default();
         match self {
-            Self::EndpointWarningMs(_) => fallback(thresholds.warning_ms),
-            Self::EndpointDangerMs(_) => fallback(thresholds.danger_ms),
-            Self::TimeoutMs => requests.timeout().map_or("None".into(), |timeout| {
-                timeout.as_millis().to_string().into()
-            }),
-            _ => self.rule().placeholder.into(),
+            Self::Api(field) => field.rule().placeholder.into(),
+            Self::Load(field) => field.placeholder(requests),
+            Self::Endpoint(_, field) => field.placeholder(suite),
         }
     }
 
     /// Sets the field in `suite`; false if that changed nothing.
     pub(super) fn set(self, suite: &mut Arc<TestSuite>, value: Option<u32>) -> bool {
-        match (self, value) {
-            (Self::Repeat, Some(value)) => set_option(suite, |options| options.repeat = value),
-            (Self::DelayMs, Some(value)) => set_option(suite, |options| options.delay_ms = value),
-            (Self::Repeat | Self::DelayMs, None) => false,
-            (
-                Self::EndpointWeight(_) | Self::EndpointWarningMs(_) | Self::EndpointDangerMs(_),
-                _,
-            ) => load::set_endpoint_number(self, suite, value),
-            _ => load::options::set_load_number(self, suite, value),
+        match self {
+            Self::Api(field) => field.set(suite, value),
+            Self::Load(field) => field.set(suite, value),
+            Self::Endpoint(id, field) => field.set(id, suite, value),
         }
     }
-}
-
-fn set_option(suite: &mut Arc<TestSuite>, f: impl FnOnce(&mut ApiOptions)) -> bool {
-    let Some(mut options) = suite.api().map(|api| api.options.clone()) else {
-        return false;
-    };
-    f(&mut options);
-    test_suite::set_options(suite, options)
 }
 
 pub(super) fn value_text(value: Option<u32>) -> String {
@@ -320,22 +270,28 @@ mod tests {
 
     #[test]
     fn repeat_is_at_least_one_and_delay_any_whole_number() {
-        assert_eq!(NumberField::Repeat.parse(" 3 "), Some(Some(3)));
-        assert_eq!(NumberField::Repeat.parse("0"), None);
-        assert_eq!(NumberField::Repeat.parse("1.5"), None);
-        assert_eq!(NumberField::DelayMs.parse("0"), Some(Some(0)));
-        assert_eq!(NumberField::DelayMs.parse("-1"), None);
-        assert_eq!(NumberField::DelayMs.parse(""), None);
-        assert!(NumberField::Repeat.problem("0").is_some());
-        assert_eq!(NumberField::DelayMs.problem("250"), None);
+        assert_eq!(
+            NumberField::Api(ApiField::Repeat).parse(" 3 "),
+            Some(Some(3))
+        );
+        assert_eq!(NumberField::Api(ApiField::Repeat).parse("0"), None);
+        assert_eq!(NumberField::Api(ApiField::Repeat).parse("1.5"), None);
+        assert_eq!(
+            NumberField::Api(ApiField::DelayMs).parse("0"),
+            Some(Some(0))
+        );
+        assert_eq!(NumberField::Api(ApiField::DelayMs).parse("-1"), None);
+        assert_eq!(NumberField::Api(ApiField::DelayMs).parse(""), None);
+        assert!(NumberField::Api(ApiField::Repeat).problem("0").is_some());
+        assert_eq!(NumberField::Api(ApiField::DelayMs).problem("250"), None);
     }
 
     #[test]
     fn weights_are_at_least_one_and_thresholds_optional() {
         let id = Uuid::new_v4();
         let (weight, warning) = (
-            NumberField::EndpointWeight(id),
-            NumberField::EndpointWarningMs(id),
+            NumberField::Endpoint(id, EndpointField::Weight),
+            NumberField::Endpoint(id, EndpointField::WarningMs),
         );
         assert_eq!(weight.parse("2"), Some(Some(2)));
         assert_eq!(weight.parse("0"), None);
@@ -345,7 +301,7 @@ mod tests {
         assert_eq!(warning.parse("250"), Some(Some(250)));
         assert_eq!(warning.parse("0"), None);
         assert_eq!(
-            NumberField::EndpointDangerMs(id).problem("-5"),
+            NumberField::Endpoint(id, EndpointField::DangerMs).problem("-5"),
             warning.problem("0")
         );
     }
@@ -353,16 +309,22 @@ mod tests {
     #[test]
     fn load_amounts_are_at_least_one_and_timeout_optional() {
         for field in [
-            NumberField::VirtualUsers,
-            NumberField::RequestsPerSecond,
-            NumberField::DurationMinutes,
+            NumberField::Load(LoadField::VirtualUsers),
+            NumberField::Load(LoadField::RequestsPerSecond),
+            NumberField::Load(LoadField::DurationMinutes),
         ] {
             assert_eq!(field.parse("0"), None);
             assert_eq!(field.parse(""), None);
             assert_eq!(field.parse("5"), Some(Some(5)));
         }
-        assert_eq!(NumberField::TimeoutMs.parse(""), Some(None));
-        assert_eq!(NumberField::TimeoutMs.parse("0"), None);
-        assert_eq!(NumberField::DangerMs.parse("750"), Some(Some(750)));
+        assert_eq!(
+            NumberField::Load(LoadField::TimeoutMs).parse(""),
+            Some(None)
+        );
+        assert_eq!(NumberField::Load(LoadField::TimeoutMs).parse("0"), None);
+        assert_eq!(
+            NumberField::Load(LoadField::DangerMs).parse("750"),
+            Some(Some(750))
+        );
     }
 }

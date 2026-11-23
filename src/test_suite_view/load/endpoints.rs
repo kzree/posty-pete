@@ -24,7 +24,7 @@ use gpui_component::{
 };
 use uuid::Uuid;
 
-use super::{LoadPage, ORDER_PROBLEM, options::TEST_FIELDS};
+use super::{EndpointField, LoadPage, ORDER_PROBLEM};
 use crate::{
     test_suite_view::{
         SuiteBody, TestSuiteView, TestSuiteViewEvent,
@@ -102,11 +102,7 @@ fn share_percent(weight: u32, total: u64) -> u32 {
 
 /// The weight and threshold fields of an endpoint.
 fn endpoint_fields(id: Uuid) -> [NumberField; 3] {
-    [
-        NumberField::EndpointWeight(id),
-        NumberField::EndpointWarningMs(id),
-        NumberField::EndpointDangerMs(id),
-    ]
+    EndpointField::ALL.map(|field| NumberField::Endpoint(id, field))
 }
 
 impl TestSuiteView {
@@ -174,8 +170,9 @@ impl TestSuiteView {
             .iter()
             .flat_map(|e| endpoint_fields(e.id))
             .collect();
-        page.numbers
-            .retain(|number| fields.contains(&number.field) || TEST_FIELDS.contains(&number.field));
+        page.numbers.retain(|number| {
+            fields.contains(&number.field) || matches!(number.field, NumberField::Load(_))
+        });
         for field in fields {
             if number_input(&page.numbers, field).is_some() {
                 continue;

@@ -4,7 +4,9 @@ use gpui::{
 };
 use gpui_component::{ActiveTheme, Sizable, h_flex, input::Input, tab::TabBar, v_flex};
 
-use super::{DurationUnit, LoadKind, NUMBER_WIDTH, cap_text, thresholds_problem, timeout_hint};
+use super::{
+    DurationUnit, LoadField, LoadKind, NUMBER_WIDTH, cap_text, thresholds_problem, timeout_hint,
+};
 use crate::{
     settings::AppSettings,
     test_suite_view::{
@@ -31,10 +33,10 @@ impl TestSuiteView {
         let hint = |text: SharedString, color| div().text_xs().text_color(color).child(text);
 
         let kind = LoadKind::of(test.load);
-        let load_field = match kind {
-            LoadKind::VirtualUsers => NumberField::VirtualUsers,
-            LoadKind::RequestsPerSecond => NumberField::RequestsPerSecond,
-        };
+        let load_field = NumberField::Load(match kind {
+            LoadKind::VirtualUsers => LoadField::VirtualUsers,
+            LoadKind::RequestsPerSecond => LoadField::RequestsPerSecond,
+        });
         let load_unit = load_unit(test.load, true);
         let (cap, clamped) = cap_text(test.load, requests);
         let load = v_flex()
@@ -115,7 +117,7 @@ impl TestSuiteView {
         let timeout = v_flex()
             .gap_0p5()
             .children(
-                number_input(&page.numbers, NumberField::TimeoutMs)
+                number_input(&page.numbers, NumberField::Load(LoadField::TimeoutMs))
                     .map(|number| render_number_field("Request timeout", "ms", number, cx)),
             )
             .child(hint(timeout_hint(requests).into(), muted));
@@ -127,11 +129,11 @@ impl TestSuiteView {
                     .items_start()
                     .gap_4()
                     .children(
-                        number_input(&page.numbers, NumberField::WarningMs)
+                        number_input(&page.numbers, NumberField::Load(LoadField::WarningMs))
                             .map(|number| render_number_field("Warning above", "ms", number, cx)),
                     )
                     .children(
-                        number_input(&page.numbers, NumberField::DangerMs)
+                        number_input(&page.numbers, NumberField::Load(LoadField::DangerMs))
                             .map(|number| render_number_field("Danger above", "ms", number, cx)),
                     ),
             )

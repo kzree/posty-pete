@@ -4,13 +4,16 @@
 use std::sync::Arc;
 
 use domain::test_suite::{self, LoadEndpoint, LoadProgress, TestSuite, Thresholds};
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div};
 use gpui_component::v_flex;
 use uuid::Uuid;
 
-use super::{SuiteTab, TestSuiteView, number_field::NumberField, number_field::NumberInput};
+use super::{
+    SuiteTab, TestSuiteView,
+    number_field::{NumberField, NumberInput, NumberRule},
+};
 
-use options::DurationUnit;
+use options::{DurationUnit, LoadField};
 
 pub(super) mod endpoints;
 pub(super) mod live;
@@ -35,8 +38,8 @@ impl LoadPage {
 
     pub(super) fn new(window: &mut Window, cx: &mut Context<TestSuiteView>) -> Self {
         Self {
-            numbers: options::TEST_FIELDS
-                .map(|field| NumberInput::new(field, window, cx))
+            numbers: LoadField::ALL
+                .map(|field| NumberInput::new(NumberField::Load(field), window, cx))
                 .into(),
             duration_unit: DurationUnit::Seconds,
             last_fixed_secs: None,
@@ -47,7 +50,7 @@ impl LoadPage {
     /// Forgets what belonged to the suite shown before.
     pub(super) fn reset(&mut self) {
         self.numbers
-            .retain(|number| options::TEST_FIELDS.contains(&number.field));
+            .retain(|number| matches!(number.field, NumberField::Load(_)));
         self.last_fixed_secs = None;
         self.run = None;
     }
@@ -57,48 +60,77 @@ impl LoadPage {
     }
 }
 
-/// An endpoint field's value in `suite`; `None` without that endpoint.
-pub(super) fn endpoint_number(field: NumberField, suite: &TestSuite) -> Option<Option<u32>> {
-    let (id, read): (Uuid, fn(&LoadEndpoint) -> Option<u32>) = match field {
-        NumberField::EndpointWeight(id) => (id, |e| Some(e.weight)),
-        NumberField::EndpointWarningMs(id) => (id, |e| e.thresholds?.warning_ms),
-        NumberField::EndpointDangerMs(id) => (id, |e| e.thresholds?.danger_ms),
-        _ => return None,
-    };
-    let endpoint = suite.load()?.endpoints.iter().find(|e| e.id == id)?;
-    Some(read(endpoint))
+/// An endpoint's weight or threshold override.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EndpointField {
+    Weight,
+    WarningMs,
+    DangerMs,
 }
 
-/// Sets an endpoint field in `suite`; false if that changed nothing.
-pub(super) fn set_endpoint_number(
-    field: NumberField,
-    suite: &mut Arc<TestSuite>,
-    value: Option<u32>,
-) -> bool {
-    let thresholds = |id: Uuid, suite: &TestSuite| {
-        let endpoint = suite.load()?.endpoints.iter().find(|e| e.id == id)?;
-        Some(endpoint.thresholds.unwrap_or_default())
-    };
-    match field {
-        NumberField::EndpointWeight(id) => {
-            value.is_some_and(|weight| test_suite::set_endpoint_weight(suite, id, weight))
+impl EndpointField {
+    pub(super) const ALL: [Self; 3] = [Self::Weight, Self::WarningMs, Self::DangerMs];
+
+    pub(super) fn rule(self) -> NumberRule {
+        match self {
+            Self::Weight => NumberRule::FROM_ONE,
+            Self::WarningMs | Self::DangerMs => NumberRule::OPTIONAL_MS,
         }
-        NumberField::EndpointWarningMs(id) => thresholds(id, suite).is_some_and(|own| {
-            let own = Thresholds {
+    }
+
+    /// An empty threshold uses the test's, so it shows that.
+    pub(super) fn placeholder(self, suite: &TestSuite) -> SharedString {
+        let thresholds = suite.load().map(|test| test.thresholds).unwrap_or_default();
+        let fallback = |ms: Option<u32>| {
+            ms.map_or(
+                SharedString::from(NumberRule::OPTIONAL_MS.placeholder),
+                |ms| ms.to_string().into(),
+            )
+        };
+        match self {
+            Self::Weight => self.rule().placeholder.into(),
+            Self::WarningMs => fallback(thresholds.warning_ms),
+            Self::DangerMs => fallback(thresholds.danger_ms),
+        }
+    }
+
+    /// The field's value for endpoint `id` in `suite`; `None` without that
+    /// endpoint.
+    pub(super) fn value(self, id: Uuid, suite: &TestSuite) -> Option<Option<u32>> {
+        let endpoint = endpoint(id, suite)?;
+        Some(match self {
+            Self::Weight => Some(endpoint.weight),
+            Self::WarningMs => endpoint.thresholds.and_then(|own| own.warning_ms),
+            Self::DangerMs => endpoint.thresholds.and_then(|own| own.danger_ms),
+        })
+    }
+
+    /// Sets the field of endpoint `id` in `suite`; false if that changed
+    /// nothing.
+    pub(super) fn set(self, id: Uuid, suite: &mut Arc<TestSuite>, value: Option<u32>) -> bool {
+        let Some(own) = endpoint(id, suite).map(|e| e.thresholds.unwrap_or_default()) else {
+            return false;
+        };
+        let own = match self {
+            Self::Weight => {
+                return value
+                    .is_some_and(|weight| test_suite::set_endpoint_weight(suite, id, weight));
+            }
+            Self::WarningMs => Thresholds {
                 warning_ms: value,
                 ..own
-            };
-            test_suite::set_endpoint_thresholds(suite, id, Some(own))
-        }),
-        NumberField::EndpointDangerMs(id) => thresholds(id, suite).is_some_and(|own| {
-            let own = Thresholds {
+            },
+            Self::DangerMs => Thresholds {
                 danger_ms: value,
                 ..own
-            };
-            test_suite::set_endpoint_thresholds(suite, id, Some(own))
-        }),
-        _ => false,
+            },
+        };
+        test_suite::set_endpoint_thresholds(suite, id, Some(own))
     }
+}
+
+fn endpoint(id: Uuid, suite: &TestSuite) -> Option<&LoadEndpoint> {
+    suite.load()?.endpoints.iter().find(|e| e.id == id)
 }
 
 impl TestSuiteView {
@@ -143,14 +175,14 @@ mod tests {
         let id = endpoint.id;
         let mut suite = Arc::new(load_test(None, vec![endpoint]));
         let (weight, warning, danger) = (
-            NumberField::EndpointWeight(id),
-            NumberField::EndpointWarningMs(id),
-            NumberField::EndpointDangerMs(id),
+            NumberField::Endpoint(id, EndpointField::Weight),
+            NumberField::Endpoint(id, EndpointField::WarningMs),
+            NumberField::Endpoint(id, EndpointField::DangerMs),
         );
         assert_eq!(weight.value(&suite), Some(Some(2)));
         assert_eq!(warning.value(&suite), Some(None));
         assert_eq!(
-            NumberField::EndpointWeight(Uuid::new_v4()).value(&suite),
+            NumberField::Endpoint(Uuid::new_v4(), EndpointField::Weight).value(&suite),
             None
         );
 
@@ -171,6 +203,9 @@ mod tests {
         assert!(warning.set(&mut suite, None));
         assert!(danger.set(&mut suite, None));
         assert_eq!(suite.load().unwrap().endpoints[0].thresholds, None);
-        assert!(!NumberField::EndpointDangerMs(Uuid::new_v4()).set(&mut suite, Some(1)));
+        assert!(
+            !NumberField::Endpoint(Uuid::new_v4(), EndpointField::DangerMs)
+                .set(&mut suite, Some(1))
+        );
     }
 }

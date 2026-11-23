@@ -15,7 +15,7 @@ use super::{
     SuiteTab, TestSuiteView,
     number_field::{NumberField, NumberInput},
 };
-use options::DataFilePreview;
+use options::{ApiField, DataFilePreview};
 use step_details::StepDetails;
 use step_result::ResultPane;
 
@@ -54,8 +54,8 @@ impl ApiPage {
         Self {
             selected_step: None,
             details: None,
-            numbers: [NumberField::Repeat, NumberField::DelayMs]
-                .map(|field| NumberInput::new(field, window, cx))
+            numbers: ApiField::ALL
+                .map(|field| NumberInput::new(NumberField::Api(field), window, cx))
                 .into(),
             data_preview: None,
             picker_error: None,

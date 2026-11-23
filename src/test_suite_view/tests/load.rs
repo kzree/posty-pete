@@ -4,7 +4,10 @@ use domain::test_suite::{
 };
 
 use super::*;
-use crate::test_suite_view::{load::endpoints::endpoint_rows, number_field::NumberField};
+use crate::test_suite_view::{
+    load::{EndpointField, endpoints::endpoint_rows},
+    number_field::NumberField,
+};
 
 fn endpoints(suite: &TestSuite) -> &[LoadEndpoint] {
     &suite.load().unwrap().endpoints
@@ -115,7 +118,11 @@ fn endpoint_edits_are_emitted_right_away(cx: &mut TestAppContext) {
     assert_eq!(events.borrow().len(), 2);
     let added = last_emitted(&events);
     let ids: Vec<_> = endpoints(&added).iter().map(|e| e.id).collect();
-    let weight = number(&view, NumberField::EndpointWeight(ids[1]), cx);
+    let weight = number(
+        &view,
+        NumberField::Endpoint(ids[1], EndpointField::Weight),
+        cx,
+    );
     assert_eq!(text(&weight, cx), "1");
 
     view.update(cx, |view, cx| {
@@ -135,7 +142,7 @@ fn endpoint_edits_are_emitted_right_away(cx: &mut TestAppContext) {
     assert_eq!(endpoints(&last_emitted(&events)).len(), 1);
     assert!(
         view.read_with(cx, |view, _| view
-            .number_input(NumberField::EndpointWeight(ids[1])))
+            .number_input(NumberField::Endpoint(ids[1], EndpointField::Weight)))
             .is_none()
     );
 }
@@ -147,9 +154,17 @@ fn weights_and_thresholds_save_after_typing_pauses(cx: &mut TestAppContext) {
     let id = endpoint.id;
     let suite = load_test(Some(f.collection.id), vec![endpoint]);
     let (view, events, cx) = open(&f, &suite, cx);
-    let weight = number(&view, NumberField::EndpointWeight(id), cx);
-    let warning = number(&view, NumberField::EndpointWarningMs(id), cx);
-    let danger = number(&view, NumberField::EndpointDangerMs(id), cx);
+    let weight = number(&view, NumberField::Endpoint(id, EndpointField::Weight), cx);
+    let warning = number(
+        &view,
+        NumberField::Endpoint(id, EndpointField::WarningMs),
+        cx,
+    );
+    let danger = number(
+        &view,
+        NumberField::Endpoint(id, EndpointField::DangerMs),
+        cx,
+    );
     assert_eq!(text(&warning, cx), "");
 
     type_into(&weight, "3", cx);
@@ -196,12 +211,20 @@ fn a_reload_while_typing_keeps_the_typed_weight(cx: &mut TestAppContext) {
     let suite = load_test(Some(f.collection.id), vec![first, second]);
     let (view, events, cx) = open(&f, &suite, cx);
     type_into(
-        &number(&view, NumberField::EndpointWeight(kept), cx),
+        &number(
+            &view,
+            NumberField::Endpoint(kept, EndpointField::Weight),
+            cx,
+        ),
         "4",
         cx,
     );
     type_into(
-        &number(&view, NumberField::EndpointWeight(removed), cx),
+        &number(
+            &view,
+            NumberField::Endpoint(removed, EndpointField::Weight),
+            cx,
+        ),
         "6",
         cx,
     );
@@ -223,6 +246,10 @@ fn a_reload_while_typing_keeps_the_typed_weight(cx: &mut TestAppContext) {
     assert_eq!(saved.len(), 1);
     assert_eq!(saved[0].weight, 4);
     assert_eq!(saved[0].thresholds.unwrap().warning_ms, Some(50));
-    let warning = number(&view, NumberField::EndpointWarningMs(kept), cx);
+    let warning = number(
+        &view,
+        NumberField::Endpoint(kept, EndpointField::WarningMs),
+        cx,
+    );
     assert_eq!(text(&warning, cx), "50");
 }

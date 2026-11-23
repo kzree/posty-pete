@@ -13,7 +13,7 @@ use gpui_component::{
     v_flex,
 };
 
-use super::PreviewState;
+use super::{ApiField, PreviewState};
 use crate::test_suite_view::{
     TestSuiteView,
     api::ApiPage,
@@ -47,11 +47,11 @@ impl TestSuiteView {
                     .gap_x_6()
                     .gap_y_2()
                     .when_some(
-                        number_input(&page.numbers, NumberField::Repeat),
+                        number_input(&page.numbers, NumberField::Api(ApiField::Repeat)),
                         |this, n| this.child(render_number_field("Repeat", "times", n, cx)),
                     )
                     .when_some(
-                        number_input(&page.numbers, NumberField::DelayMs),
+                        number_input(&page.numbers, NumberField::Api(ApiField::DelayMs)),
                         |this, n| {
                             this.child(render_number_field("Delay", "ms between steps", n, cx))
                         },

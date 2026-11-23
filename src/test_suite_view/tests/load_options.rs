@@ -8,8 +8,8 @@ use crate::{
     settings::AppSettings,
     test_suite_view::{
         load::{
-            ORDER_PROBLEM,
-            options::{DurationUnit, LoadKind, thresholds_problem},
+            EndpointField, ORDER_PROBLEM,
+            options::{DurationUnit, LoadField, LoadKind, thresholds_problem},
         },
         number_field::NumberField,
     },
@@ -47,7 +47,7 @@ fn switching_the_load_kind_keeps_the_number(cx: &mut TestAppContext) {
     let f = fixture();
     let suite = load_test(None, Vec::new());
     let (view, events, cx) = open(&f, &suite, cx);
-    let users = number(&view, NumberField::VirtualUsers, cx);
+    let users = number(&view, NumberField::Load(LoadField::VirtualUsers), cx);
     assert_eq!(text(&users, cx), "10");
 
     type_into(&users, "40", cx);
@@ -65,14 +65,18 @@ fn switching_the_load_kind_keeps_the_number(cx: &mut TestAppContext) {
         test(&last_emitted(&events)).load,
         LoadModel::RequestsPerSecond(40)
     );
-    let rate = number(&view, NumberField::RequestsPerSecond, cx);
+    let rate = number(&view, NumberField::Load(LoadField::RequestsPerSecond), cx);
     assert_eq!(text(&rate, cx), "40");
 
     let saved = events.borrow().len();
     type_into(&rate, "0", cx);
     settle(cx);
     assert_eq!(events.borrow().len(), saved);
-    assert!(NumberField::RequestsPerSecond.problem("0").is_some());
+    assert!(
+        NumberField::Load(LoadField::RequestsPerSecond)
+            .problem("0")
+            .is_some()
+    );
     view.update_in(cx, |view, window, cx| view.finish_numbers(window, cx));
     assert_eq!(text(&rate, cx), "40");
 }
@@ -84,8 +88,8 @@ fn durations_are_typed_in_seconds_or_minutes_or_run_until_stopped(cx: &mut TestA
     let (view, events, cx) = open(&f, &suite, cx);
     let unit = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.duration_unit());
     assert_eq!(unit(cx), Some(DurationUnit::Minutes));
-    let minutes = number(&view, NumberField::DurationMinutes, cx);
-    let seconds = number(&view, NumberField::DurationSeconds, cx);
+    let minutes = number(&view, NumberField::Load(LoadField::DurationMinutes), cx);
+    let seconds = number(&view, NumberField::Load(LoadField::DurationSeconds), cx);
     assert_eq!(text(&minutes, cx), "1");
 
     type_into(&minutes, "5", cx);
@@ -139,15 +143,27 @@ fn timeout_and_thresholds_save_and_fill_endpoint_placeholders(cx: &mut TestAppCo
     let id = endpoint.id;
     let suite = load_test(Some(f.collection.id), vec![endpoint]);
     let (view, events, cx) = open(&f, &suite, cx);
-    let timeout = number(&view, NumberField::TimeoutMs, cx);
-    let endpoint_warning = number(&view, NumberField::EndpointWarningMs(id), cx);
+    let timeout = number(&view, NumberField::Load(LoadField::TimeoutMs), cx);
+    let endpoint_warning = number(
+        &view,
+        NumberField::Endpoint(id, EndpointField::WarningMs),
+        cx,
+    );
     assert_eq!(text(&timeout, cx), "");
     assert_eq!(placeholder(&timeout, cx), "30000");
     assert_eq!(placeholder(&endpoint_warning, cx), "Off");
 
     type_into(&timeout, "1500", cx);
-    type_into(&number(&view, NumberField::WarningMs, cx), "300", cx);
-    type_into(&number(&view, NumberField::DangerMs, cx), "200", cx);
+    type_into(
+        &number(&view, NumberField::Load(LoadField::WarningMs), cx),
+        "300",
+        cx,
+    );
+    type_into(
+        &number(&view, NumberField::Load(LoadField::DangerMs), cx),
+        "200",
+        cx,
+    );
     settle(cx);
     let saved = test(&last_emitted(&events));
     assert_eq!(saved.timeout_ms, Some(1500));
@@ -163,7 +179,14 @@ fn timeout_and_thresholds_save_and_fill_endpoint_placeholders(cx: &mut TestAppCo
     view.update_in(cx, |view, window, cx| view.finish_numbers(window, cx));
     assert_eq!(placeholder(&endpoint_warning, cx), "300");
     assert_eq!(
-        placeholder(&number(&view, NumberField::EndpointDangerMs(id), cx), cx),
+        placeholder(
+            &number(
+                &view,
+                NumberField::Endpoint(id, EndpointField::DangerMs),
+                cx
+            ),
+            cx
+        ),
         "200"
     );
 

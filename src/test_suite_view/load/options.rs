@@ -9,23 +9,15 @@ use domain::{
         self, LoadLimits, LoadModel, LoadTest, RunDuration, TestSuite, Thresholds, load_unit,
     },
 };
-use gpui::{Context, Pixels, Window, px};
+use gpui::{Context, Pixels, SharedString, Window, px};
 
 use super::{LoadPage, ORDER_PROBLEM};
-use crate::test_suite_view::{SuiteBody, TestSuiteView, number_field::NumberField};
+use crate::test_suite_view::{
+    SuiteBody, TestSuiteView,
+    number_field::{NumberField, NumberRule},
+};
 
 mod render;
-
-/// The test's own number fields, each with an input on the page.
-pub(in crate::test_suite_view) const TEST_FIELDS: [NumberField; 7] = [
-    NumberField::VirtualUsers,
-    NumberField::RequestsPerSecond,
-    NumberField::DurationSeconds,
-    NumberField::DurationMinutes,
-    NumberField::TimeoutMs,
-    NumberField::WarningMs,
-    NumberField::DangerMs,
-];
 
 const NUMBER_WIDTH: Pixels = px(72.);
 
@@ -87,77 +79,127 @@ impl DurationUnit {
     }
 
     fn field(self) -> NumberField {
-        match self {
-            Self::Seconds => NumberField::DurationSeconds,
-            Self::Minutes => NumberField::DurationMinutes,
-        }
+        NumberField::Load(match self {
+            Self::Seconds => LoadField::DurationSeconds,
+            Self::Minutes => LoadField::DurationMinutes,
+        })
     }
 }
 
-/// A test field's value in `suite`; `None` without that field, as for the
-/// load kind or duration not chosen.
-pub(in crate::test_suite_view) fn load_number(
-    field: NumberField,
-    suite: &TestSuite,
-) -> Option<Option<u32>> {
-    let test = suite.load()?;
-    let value = match (field, test.load, test.duration) {
-        (NumberField::VirtualUsers, LoadModel::VirtualUsers(n), _)
-        | (NumberField::RequestsPerSecond, LoadModel::RequestsPerSecond(n), _)
-        | (NumberField::DurationSeconds, _, RunDuration::Fixed(n)) => Some(n),
-        (NumberField::DurationMinutes, _, RunDuration::Fixed(secs)) if secs % 60 == 0 => {
-            Some(secs / 60)
-        }
-        (NumberField::TimeoutMs, ..) => test.timeout_ms,
-        (NumberField::WarningMs, ..) => test.thresholds.warning_ms,
-        (NumberField::DangerMs, ..) => test.thresholds.danger_ms,
-        _ => return None,
-    };
-    Some(value)
+/// A load test's own number field, each with an input on the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::test_suite_view) enum LoadField {
+    VirtualUsers,
+    RequestsPerSecond,
+    DurationSeconds,
+    DurationMinutes,
+    TimeoutMs,
+    WarningMs,
+    DangerMs,
 }
 
-/// Sets a test field in `suite`; false if that changed nothing or the
-/// field isn't there.
-pub(in crate::test_suite_view) fn set_load_number(
-    field: NumberField,
-    suite: &mut Arc<TestSuite>,
-    value: Option<u32>,
-) -> bool {
-    let Some(test) = suite.load() else {
-        return false;
-    };
-    let thresholds = test.thresholds;
-    let fixed = matches!(test.duration, RunDuration::Fixed(_));
-    let load = test.load;
-    match (field, value) {
-        (NumberField::VirtualUsers, Some(n)) if load.is_users() => {
-            test_suite::set_load_model(suite, load.with_amount(n))
+impl LoadField {
+    pub(in crate::test_suite_view) const ALL: [Self; 7] = [
+        Self::VirtualUsers,
+        Self::RequestsPerSecond,
+        Self::DurationSeconds,
+        Self::DurationMinutes,
+        Self::TimeoutMs,
+        Self::WarningMs,
+        Self::DangerMs,
+    ];
+
+    pub(in crate::test_suite_view) fn rule(self) -> NumberRule {
+        match self {
+            Self::VirtualUsers
+            | Self::RequestsPerSecond
+            | Self::DurationSeconds
+            | Self::DurationMinutes => NumberRule::FROM_ONE,
+            Self::TimeoutMs | Self::WarningMs | Self::DangerMs => NumberRule::OPTIONAL_MS,
         }
-        (NumberField::RequestsPerSecond, Some(n)) if !load.is_users() => {
-            test_suite::set_load_model(suite, load.with_amount(n))
+    }
+
+    /// The timeout falls back to the Requests settings' timeout.
+    pub(in crate::test_suite_view) fn placeholder(
+        self,
+        requests: &RequestSettings,
+    ) -> SharedString {
+        match self {
+            Self::TimeoutMs => requests.timeout().map_or("None".into(), |timeout| {
+                timeout.as_millis().to_string().into()
+            }),
+            Self::VirtualUsers
+            | Self::RequestsPerSecond
+            | Self::DurationSeconds
+            | Self::DurationMinutes
+            | Self::WarningMs
+            | Self::DangerMs => self.rule().placeholder.into(),
         }
-        (NumberField::DurationSeconds, Some(secs)) if fixed => {
-            test_suite::set_run_duration(suite, RunDuration::Fixed(secs))
+    }
+
+    /// The field's value in `suite`; `None` without that field, as for the
+    /// load kind or duration not chosen.
+    pub(in crate::test_suite_view) fn value(self, suite: &TestSuite) -> Option<Option<u32>> {
+        let test = suite.load()?;
+        let fixed = match test.duration {
+            RunDuration::Fixed(secs) => Some(secs),
+            RunDuration::Indefinite => None,
+        };
+        let users = test.load.is_users();
+        let value = match self {
+            Self::VirtualUsers => Some(users.then(|| test.load.amount())?),
+            Self::RequestsPerSecond => Some((!users).then(|| test.load.amount())?),
+            Self::DurationSeconds => Some(fixed?),
+            Self::DurationMinutes => Some(fixed.filter(|secs| secs % 60 == 0)? / 60),
+            Self::TimeoutMs => test.timeout_ms,
+            Self::WarningMs => test.thresholds.warning_ms,
+            Self::DangerMs => test.thresholds.danger_ms,
+        };
+        Some(value)
+    }
+
+    /// Sets the field in `suite`; false if that changed nothing or the
+    /// field isn't there.
+    pub(in crate::test_suite_view) fn set(
+        self,
+        suite: &mut Arc<TestSuite>,
+        value: Option<u32>,
+    ) -> bool {
+        let Some(test) = suite.load() else {
+            return false;
+        };
+        let thresholds = test.thresholds;
+        let fixed = matches!(test.duration, RunDuration::Fixed(_));
+        let load = test.load;
+        match self {
+            Self::VirtualUsers => value
+                .filter(|_| load.is_users())
+                .is_some_and(|n| test_suite::set_load_model(suite, load.with_amount(n))),
+            Self::RequestsPerSecond => value
+                .filter(|_| !load.is_users())
+                .is_some_and(|n| test_suite::set_load_model(suite, load.with_amount(n))),
+            Self::DurationSeconds => value
+                .filter(|_| fixed)
+                .is_some_and(|secs| test_suite::set_run_duration(suite, RunDuration::Fixed(secs))),
+            Self::DurationMinutes => value.filter(|_| fixed).is_some_and(|minutes| {
+                test_suite::set_run_duration(suite, RunDuration::Fixed(minutes.saturating_mul(60)))
+            }),
+            Self::TimeoutMs => test_suite::set_load_timeout(suite, value),
+            Self::WarningMs => test_suite::set_load_thresholds(
+                suite,
+                Thresholds {
+                    warning_ms: value,
+                    ..thresholds
+                },
+            ),
+            Self::DangerMs => test_suite::set_load_thresholds(
+                suite,
+                Thresholds {
+                    danger_ms: value,
+                    ..thresholds
+                },
+            ),
         }
-        (NumberField::DurationMinutes, Some(minutes)) if fixed => {
-            test_suite::set_run_duration(suite, RunDuration::Fixed(minutes.saturating_mul(60)))
-        }
-        (NumberField::TimeoutMs, ms) => test_suite::set_load_timeout(suite, ms),
-        (NumberField::WarningMs, ms) => test_suite::set_load_thresholds(
-            suite,
-            Thresholds {
-                warning_ms: ms,
-                ..thresholds
-            },
-        ),
-        (NumberField::DangerMs, ms) => test_suite::set_load_thresholds(
-            suite,
-            Thresholds {
-                danger_ms: ms,
-                ..thresholds
-            },
-        ),
-        _ => false,
     }
 }
 
@@ -332,58 +374,20 @@ mod tests {
     #[test]
     fn load_fields_follow_the_chosen_kind_and_duration() {
         let mut suite = Arc::new(load_test(None, Vec::new()));
-        assert_eq!(
-            load_number(NumberField::VirtualUsers, &suite),
-            Some(Some(10))
-        );
-        assert_eq!(load_number(NumberField::RequestsPerSecond, &suite), None);
-        assert_eq!(
-            load_number(NumberField::DurationMinutes, &suite),
-            Some(Some(1))
-        );
-        assert_eq!(load_number(NumberField::TimeoutMs, &suite), Some(None));
+        assert_eq!(LoadField::VirtualUsers.value(&suite), Some(Some(10)));
+        assert_eq!(LoadField::RequestsPerSecond.value(&suite), None);
+        assert_eq!(LoadField::DurationMinutes.value(&suite), Some(Some(1)));
+        assert_eq!(LoadField::TimeoutMs.value(&suite), Some(None));
 
-        assert!(!set_load_number(
-            NumberField::RequestsPerSecond,
-            &mut suite,
-            Some(5)
-        ));
-        assert!(set_load_number(
-            NumberField::VirtualUsers,
-            &mut suite,
-            Some(40)
-        ));
-        assert!(!set_load_number(
-            NumberField::VirtualUsers,
-            &mut suite,
-            None
-        ));
-        assert!(set_load_number(
-            NumberField::DurationSeconds,
-            &mut suite,
-            Some(90)
-        ));
-        assert_eq!(load_number(NumberField::DurationMinutes, &suite), None);
-        assert!(set_load_number(
-            NumberField::DurationMinutes,
-            &mut suite,
-            Some(3)
-        ));
-        assert!(set_load_number(
-            NumberField::TimeoutMs,
-            &mut suite,
-            Some(1500)
-        ));
-        assert!(set_load_number(
-            NumberField::DangerMs,
-            &mut suite,
-            Some(800)
-        ));
-        assert!(set_load_number(
-            NumberField::WarningMs,
-            &mut suite,
-            Some(900)
-        ));
+        assert!(!LoadField::RequestsPerSecond.set(&mut suite, Some(5)));
+        assert!(LoadField::VirtualUsers.set(&mut suite, Some(40)));
+        assert!(!LoadField::VirtualUsers.set(&mut suite, None));
+        assert!(LoadField::DurationSeconds.set(&mut suite, Some(90)));
+        assert_eq!(LoadField::DurationMinutes.value(&suite), None);
+        assert!(LoadField::DurationMinutes.set(&mut suite, Some(3)));
+        assert!(LoadField::TimeoutMs.set(&mut suite, Some(1500)));
+        assert!(LoadField::DangerMs.set(&mut suite, Some(800)));
+        assert!(LoadField::WarningMs.set(&mut suite, Some(900)));
         let test = suite.load().unwrap();
         assert_eq!(test.load, LoadModel::VirtualUsers(40));
         assert_eq!(test.duration, RunDuration::Fixed(180));
@@ -391,12 +395,8 @@ mod tests {
         assert_eq!(thresholds_problem(test), Some(ORDER_PROBLEM));
 
         Arc::make_mut(&mut suite).load_mut().unwrap().duration = RunDuration::Indefinite;
-        assert_eq!(load_number(NumberField::DurationSeconds, &suite), None);
-        assert!(!set_load_number(
-            NumberField::DurationSeconds,
-            &mut suite,
-            Some(5)
-        ));
+        assert_eq!(LoadField::DurationSeconds.value(&suite), None);
+        assert!(!LoadField::DurationSeconds.set(&mut suite, Some(5)));
     }
 
     #[test]

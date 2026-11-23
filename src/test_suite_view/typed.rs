@@ -164,6 +164,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::test_suite_view::api::options::ApiField;
 
     fn suite() -> (TestSuite, Uuid) {
         let mut step = step();
@@ -182,9 +183,18 @@ mod tests {
         let mut typed = TypedEdits::default();
         typed.insert(TypedEdit::Name("Old".into()));
         typed.insert(TypedEdit::Name("Checkout".into()));
-        typed.insert(TypedEdit::Number(NumberField::Repeat, Some(3)));
-        typed.insert(TypedEdit::Number(NumberField::DelayMs, Some(10)));
-        typed.insert(TypedEdit::Number(NumberField::DelayMs, Some(250)));
+        typed.insert(TypedEdit::Number(
+            NumberField::Api(ApiField::Repeat),
+            Some(3),
+        ));
+        typed.insert(TypedEdit::Number(
+            NumberField::Api(ApiField::DelayMs),
+            Some(10),
+        ));
+        typed.insert(TypedEdit::Number(
+            NumberField::Api(ApiField::DelayMs),
+            Some(250),
+        ));
         typed.insert(TypedEdit::Check {
             step_id,
             index: 1,
@@ -259,7 +269,10 @@ mod tests {
             check: Check::StatusEquals { status },
         };
         let mut typed = TypedEdits::default();
-        typed.insert(TypedEdit::Number(NumberField::Repeat, Some(2)));
+        typed.insert(TypedEdit::Number(
+            NumberField::Api(ApiField::Repeat),
+            Some(2),
+        ));
         typed.insert(check(step_a, 0, 201));
         typed.insert(check(step_a, 1, 202));
         typed.insert(check(step_b, 0, 203));
@@ -268,9 +281,15 @@ mod tests {
             index: 0,
             extraction: Extraction::default(),
         });
-        typed.insert(TypedEdit::Number(NumberField::DelayMs, Some(5)));
+        typed.insert(TypedEdit::Number(
+            NumberField::Api(ApiField::DelayMs),
+            Some(5),
+        ));
         typed.insert(check(step_a, 0, 204));
-        typed.insert(TypedEdit::Number(NumberField::Repeat, Some(3)));
+        typed.insert(TypedEdit::Number(
+            NumberField::Api(ApiField::Repeat),
+            Some(3),
+        ));
 
         assert_eq!(
             typed.0,
@@ -282,12 +301,12 @@ mod tests {
                     index: 0,
                     extraction: Extraction::default(),
                 },
-                TypedEdit::Number(NumberField::DelayMs, Some(5)),
+                TypedEdit::Number(NumberField::Api(ApiField::DelayMs), Some(5)),
                 check(step_a, 0, 204),
-                TypedEdit::Number(NumberField::Repeat, Some(3)),
+                TypedEdit::Number(NumberField::Api(ApiField::Repeat), Some(3)),
             ]
         );
-        assert!(typed.is_pending(FieldKey::Number(NumberField::Repeat)));
+        assert!(typed.is_pending(FieldKey::Number(NumberField::Api(ApiField::Repeat))));
         assert!(!typed.is_pending(FieldKey::Name));
         assert!(!typed.is_pending(FieldKey::Item {
             list: ItemList::Extractions,
@@ -299,10 +318,13 @@ mod tests {
     #[test]
     fn inputs_keep_unsaved_edits_unless_restored() {
         let mut typed = TypedEdits::default();
-        typed.insert(TypedEdit::Number(NumberField::Repeat, Some(3)));
+        typed.insert(TypedEdit::Number(
+            NumberField::Api(ApiField::Repeat),
+            Some(3),
+        ));
         let (repeat, delay) = (
-            FieldKey::Number(NumberField::Repeat),
-            FieldKey::Number(NumberField::DelayMs),
+            FieldKey::Number(NumberField::Api(ApiField::Repeat)),
+            FieldKey::Number(NumberField::Api(ApiField::DelayMs)),
         );
 
         assert!(!typed.replaces_input(delay, Some(5), &5, true));

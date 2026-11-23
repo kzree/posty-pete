@@ -1,16 +1,65 @@
 //! An API suite's run options: repeat, delay between steps and data file.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
-use domain::test_suite::{self, ApiOptions, DataFile, DataPreview};
+use domain::test_suite::{self, ApiOptions, DataFile, DataPreview, TestSuite};
 use gpui::{AppContext as _, Context, PathPromptOptions, SharedString, Task};
 
-use crate::test_suite_view::TestSuiteView;
+use crate::test_suite_view::{TestSuiteView, number_field::NumberRule};
 
 mod render;
 
 /// How many of the data file's rows the preview shows.
 pub(in crate::test_suite_view) const PREVIEW_ROWS: usize = 3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::test_suite_view) enum ApiField {
+    Repeat,
+    DelayMs,
+}
+
+impl ApiField {
+    pub(in crate::test_suite_view) const ALL: [Self; 2] = [Self::Repeat, Self::DelayMs];
+
+    pub(in crate::test_suite_view) fn rule(self) -> NumberRule {
+        match self {
+            Self::Repeat => NumberRule::FROM_ONE,
+            Self::DelayMs => NumberRule {
+                min: 0,
+                optional: false,
+                problem: "Enter a whole number of milliseconds.",
+                placeholder: "0",
+            },
+        }
+    }
+
+    /// The field's value in `suite`; `None` for a load test.
+    pub(in crate::test_suite_view) fn value(self, suite: &TestSuite) -> Option<Option<u32>> {
+        let options = &suite.api()?.options;
+        Some(Some(match self {
+            Self::Repeat => options.repeat,
+            Self::DelayMs => options.delay_ms,
+        }))
+    }
+
+    /// Sets the field in `suite`; false if that changed nothing or `value`
+    /// is empty.
+    pub(in crate::test_suite_view) fn set(
+        self,
+        suite: &mut Arc<TestSuite>,
+        value: Option<u32>,
+    ) -> bool {
+        let (Some(value), Some(mut options)) = (value, suite.api().map(|api| api.options.clone()))
+        else {
+            return false;
+        };
+        match self {
+            Self::Repeat => options.repeat = value,
+            Self::DelayMs => options.delay_ms = value,
+        }
+        test_suite::set_options(suite, options)
+    }
+}
 
 /// The data file being read, or read, for the preview.
 pub(in crate::test_suite_view) struct DataFilePreview {
