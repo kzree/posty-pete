@@ -1,4 +1,7 @@
-use domain::test_suite::{ReferenceProblem, StepProgress};
+use domain::{
+    test_suite::{ReferenceProblem, StepProgress},
+    text::count_text,
+};
 use gpui::{
     AnyElement, App, Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Role,
     SharedString, Stateful, StatefulInteractiveElement, Styled, WeakEntity, div,
@@ -28,8 +31,7 @@ use crate::{
 fn check_count(count: usize) -> SharedString {
     match count {
         0 => "No checks".into(),
-        1 => "1 check".into(),
-        n => format!("{n} checks").into(),
+        n => count_text(n as u64, "check", "checks").into(),
     }
 }
 

@@ -1,4 +1,7 @@
-use domain::test_suite::{RunHeadline, RunOutcome, TestRunListing};
+use domain::{
+    test_suite::{RunHeadline, RunOutcome, TestRunListing},
+    text::count_text,
+};
 use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
     StatefulInteractiveElement, Styled, div, px,
@@ -154,10 +157,10 @@ impl TestSuiteView {
 }
 
 fn retention_note(days: u32) -> String {
-    match days {
-        1 => "Runs are kept for 1 day, like history.".into(),
-        days => format!("Runs are kept for {days} days, like history."),
-    }
+    format!(
+        "Runs are kept for {}, like history.",
+        count_text(days.into(), "day", "days")
+    )
 }
 
 fn message(text: &'static str, cx: &App) -> AnyElement {
@@ -224,4 +227,18 @@ fn run_row(index: usize, run: &TestRunListing, cx: &mut Context<TestSuiteView>) 
                 .child(listing_duration(run)),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retention_note_counts_days() {
+        assert_eq!(retention_note(1), "Runs are kept for 1 day, like history.");
+        assert_eq!(
+            retention_note(14),
+            "Runs are kept for 14 days, like history."
+        );
+    }
 }

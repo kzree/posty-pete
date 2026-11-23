@@ -24,6 +24,7 @@ use domain::{
         load::{self, FetchGuard, LoadError},
         update::{self, AuthChange, Choices, RequestChange, UpdatePlan},
     },
+    text::count_text,
 };
 
 use crate::ui::method_label::method_label;
@@ -438,10 +439,10 @@ enum Toggle {
 }
 
 fn kept_text(count: usize) -> String {
-    match count {
-        1 => "Your edits to 1 request are kept.".to_string(),
-        n => format!("Your edits to {n} requests are kept."),
-    }
+    format!(
+        "Your edits to {} are kept.",
+        count_text(count as u64, "request", "requests")
+    )
 }
 
 fn section_title(title: &'static str) -> impl IntoElement {
@@ -615,4 +616,15 @@ pub fn open_spec_update_dialog(
             )
             .on_close(move |_, _, cx| for_close.update(cx, |dialog, _| dialog.cancel()))
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kept_text_counts_requests() {
+        assert_eq!(kept_text(1), "Your edits to 1 request are kept.");
+        assert_eq!(kept_text(3), "Your edits to 3 requests are kept.");
+    }
 }

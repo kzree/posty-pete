@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use super::LoadModel;
+use crate::text::count_text;
 
 /// Longest `expected` or `actual` text, in characters.
 pub const MAX_RESULT_CHARS: usize = 200;
@@ -56,7 +57,7 @@ pub fn load_text(load: LoadModel) -> String {
         LoadModel::VirtualUsers(n) => (n, "virtual user", "virtual users"),
         LoadModel::RequestsPerSecond(n) => (n, "request per second", "requests per second"),
     };
-    format!("{count} {}", if count == 1 { one } else { many })
+    count_text(count.into(), one, many)
 }
 
 /// "virtual users" or "req/s"; with `short`, "users" for virtual users.

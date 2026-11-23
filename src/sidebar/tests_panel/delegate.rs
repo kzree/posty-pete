@@ -3,6 +3,7 @@ use std::{collections::HashSet, sync::Arc};
 use domain::{
     collection::Collection,
     test_suite::{SuiteType, TestSuite},
+    text::count_text,
 };
 use gpui::{
     App, Context, ElementId, IntoElement, ParentElement, SharedString, Styled, Window, div, px,
@@ -164,6 +165,12 @@ fn type_label(suite_type: SuiteType) -> &'static str {
     }
 }
 
+fn group_label(name: &str, count: usize, expanded: bool) -> String {
+    let state = if expanded { "expanded" } else { "collapsed" };
+    let suites = count_text(count as u64, "suite", "suites");
+    format!("{name}, {suites}, {state}")
+}
+
 fn render_group(
     id: GroupId,
     name: SharedString,
@@ -175,10 +182,8 @@ fn render_group(
         GroupId::Collection(id) => format!("tests-group-{id}").into(),
         GroupId::Standalone => "tests-group-standalone".into(),
     };
-    let state = if expanded { "expanded" } else { "collapsed" };
-    let suites = if count == 1 { "suite" } else { "suites" };
     row_item(element_id)
-        .accessibility_label(format!("{name}, {count} {suites}, {state}"))
+        .accessibility_label(group_label(&name, count, expanded))
         .child(
             h_flex()
                 .w_full()
@@ -215,4 +220,15 @@ fn render_suite(id: Uuid, name: SharedString, suite_type: SuiteType, cx: &App) -
                         .child(name),
                 ),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn group_label_counts_suites() {
+        assert_eq!(group_label("Shop", 1, true), "Shop, 1 suite, expanded");
+        assert_eq!(group_label("Shop", 3, false), "Shop, 3 suites, collapsed");
+    }
 }

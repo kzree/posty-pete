@@ -15,6 +15,7 @@ use super::{BASE_URL_VARIABLE, ImportError, ImportResult, import};
 use crate::{
     collection::{Item, SourceLocation},
     send_error::SendError,
+    text::count_text,
     url_scheme::with_default_scheme,
 };
 
@@ -264,15 +265,13 @@ fn count(items: &[Item]) -> (usize, usize) {
 }
 
 fn counts_text(requests: usize, folders: usize) -> String {
-    let plural =
-        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     let requests = match requests {
         0 => "No requests".to_string(),
-        n => plural(n, "request", "requests"),
+        n => count_text(n as u64, "request", "requests"),
     };
     match folders {
         0 => requests,
-        n => format!("{requests}, {}", plural(n, "folder", "folders")),
+        n => format!("{requests}, {}", count_text(n as u64, "folder", "folders")),
     }
 }
 

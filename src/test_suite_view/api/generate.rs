@@ -5,6 +5,7 @@ use std::{cell::Cell, rc::Rc, sync::Arc};
 use domain::{
     collection::{Collection, Location},
     test_suite::{self, Step},
+    text::count_text,
 };
 use gpui::{
     App, AppContext as _, Context, Entity, Focusable as _, IntoElement, ParentElement as _, Render,
@@ -47,8 +48,7 @@ pub(in crate::test_suite_view) fn steps_from(
 pub(in crate::test_suite_view) fn confirm_label(count: usize) -> Option<SharedString> {
     match count {
         0 => None,
-        1 => Some("Add 1 step".into()),
-        n => Some(format!("Add {n} steps").into()),
+        n => Some(format!("Add {}", count_text(n as u64, "step", "steps")).into()),
     }
 }
 

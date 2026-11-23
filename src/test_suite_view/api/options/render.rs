@@ -1,6 +1,9 @@
 use std::path::Path;
 
-use domain::test_suite::{ApiOptions, DataPreview};
+use domain::{
+    test_suite::{ApiOptions, DataPreview},
+    text::count_text,
+};
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
@@ -170,10 +173,7 @@ fn render_preview(
 
 /// Like "12 rows, run 24 times · Columns become {{variables}}".
 pub(super) fn preview_summary(preview: &DataPreview, repeat: u32) -> SharedString {
-    let rows = match preview.total_rows {
-        1 => "1 row".to_string(),
-        n => format!("{n} rows"),
-    };
+    let rows = count_text(preview.total_rows as u64, "row", "rows");
     let runs = preview.total_rows.saturating_mul(repeat as usize);
     let rows = if repeat > 1 {
         format!("{rows}, run {runs} times")
