@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use domain::{
     collection::Collection,
-    request::HttpMethod,
     test_suite::{self, ReferenceProblem, RequestRef, TestSuite},
 };
 use gpui::{
@@ -14,7 +13,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    ActiveTheme, Disableable, Icon, IconName, Sizable, StyledExt,
+    ActiveTheme, Disableable, IconName, Sizable, StyledExt,
     button::{Button, ButtonVariants},
     h_flex,
     input::Input,
@@ -29,15 +28,12 @@ use crate::{
     test_suite_view::{
         SuiteBody, TestSuiteView, TestSuiteViewEvent,
         number_field::{NumberField, NumberInput, number_input, value_text},
-        request_picker::{
-            DELETED_REQUEST, PickerText, no_requests_hint, open_request_picker, problem_text,
-            request_details,
+        request_picker::{PickerText, open_request_picker},
+        request_ref::{
+            RequestColumns, no_requests_hint, render_request_details, render_request_leading,
         },
     },
-    ui::{
-        context_menu::{emit_item, update_item},
-        method_label::method_label,
-    },
+    ui::context_menu::{emit_item, update_item},
 };
 
 const NUMBER_WIDTH: Pixels = px(72.);
@@ -47,17 +43,12 @@ const SHARE_WIDTH: Pixels = px(40.);
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::test_suite_view) struct EndpointRow {
     pub(in crate::test_suite_view) id: Uuid,
-    pub(in crate::test_suite_view) request: RequestRef,
-    pub(in crate::test_suite_view) name: SharedString,
-    /// `None` when the request is gone.
-    pub(in crate::test_suite_view) method: Option<HttpMethod>,
-    pub(in crate::test_suite_view) location: Option<SharedString>,
     /// The endpoint's share of the requests, in whole percent.
     pub(in crate::test_suite_view) share: u32,
     pub(in crate::test_suite_view) overridden: bool,
     /// Whether danger, with the test's thresholds filled in, is below warning.
     pub(in crate::test_suite_view) out_of_order: bool,
-    pub(in crate::test_suite_view) problem: Option<ReferenceProblem>,
+    pub(in crate::test_suite_view) columns: RequestColumns,
 }
 
 /// The load test's endpoints as rows, in order; empty for an API suite.
@@ -72,23 +63,12 @@ pub(in crate::test_suite_view) fn endpoint_rows(
     let total = load.endpoints.iter().map(|e| u64::from(e.weight)).sum();
     load.endpoints
         .iter()
-        .map(|endpoint| {
-            let found = request_details(endpoint.request, collections);
-            let name = found.as_ref().map_or(DELETED_REQUEST, |f| f.name.as_str());
-            EndpointRow {
-                id: endpoint.id,
-                request: endpoint.request,
-                name: SharedString::from(name.to_string()),
-                method: found.as_ref().map(|found| found.method),
-                location: found.and_then(|found| found.location),
-                share: share_percent(endpoint.weight, total),
-                overridden: endpoint.thresholds.is_some(),
-                out_of_order: !load.thresholds_for(Some(endpoint.id)).is_ordered(),
-                problem: broken
-                    .iter()
-                    .find(|b| b.id == endpoint.id)
-                    .map(|b| b.problem),
-            }
+        .map(|endpoint| EndpointRow {
+            id: endpoint.id,
+            share: share_percent(endpoint.weight, total),
+            overridden: endpoint.thresholds.is_some(),
+            out_of_order: !load.thresholds_for(Some(endpoint.id)).is_ordered(),
+            columns: RequestColumns::new(endpoint.id, endpoint.request, None, &broken, collections),
         })
         .collect()
 }
@@ -240,7 +220,7 @@ impl TestSuiteView {
                 confirm: "Use request",
             },
             self.pickable_requests(),
-            Some(row.request),
+            Some(row.columns.request),
             move |request, _, cx| {
                 view.update(cx, |view, cx| {
                     view.set_endpoint_request(endpoint_id, request, cx)
@@ -350,38 +330,11 @@ fn render_row(
     cx: &mut Context<TestSuiteView>,
 ) -> AnyElement {
     let theme = cx.theme();
-    let (muted, warning, danger, hover) = (
-        theme.muted_foreground,
-        theme.warning,
-        theme.danger,
-        theme.list_hover,
-    );
+    let (muted, danger, hover) = (theme.muted_foreground, theme.danger, theme.list_hover);
     let id = row.id;
-    let leading = match row.method {
-        Some(method) => method_label(method, cx).into_any_element(),
-        None => div()
-            .w(px(52.))
-            .flex_none()
-            .child(
-                Icon::new(IconName::TriangleAlert)
-                    .small()
-                    .text_color(warning),
-            )
-            .into_any_element(),
-    };
-    let details = match row.problem {
-        Some(problem) => h_flex()
-            .gap_1()
-            .text_color(warning)
-            .child(Icon::new(IconName::TriangleAlert).xsmall())
-            .child(problem_text(problem))
-            .into_any_element(),
-        None => div()
-            .min_w_0()
-            .truncate()
-            .child(row.location.clone().unwrap_or_default())
-            .into_any_element(),
-    };
+    let leading = render_request_leading(&row.columns, cx);
+    let details = render_request_details(&row.columns, cx);
+    let name = row.columns.name.clone();
     let [weight, warning_ms, danger_ms] =
         endpoint_fields(id).map(|field| number_input(&page.numbers, field));
     let mut problems: Vec<&'static str> = [weight, warning_ms, danger_ms]
@@ -406,7 +359,7 @@ fn render_row(
     v_flex()
         .id(SharedString::from(format!("load-test-endpoint-{id}")))
         .role(Role::ListItem)
-        .aria_label(row.name.clone())
+        .aria_label(name.clone())
         .px_2()
         .py_1p5()
         .gap_0p5()
@@ -421,10 +374,10 @@ fn render_row(
                     v_flex()
                         .flex_1()
                         .min_w_0()
-                        .child(div().min_w_0().truncate().child(row.name.clone()))
-                        .child(div().text_xs().text_color(muted).child(details)),
+                        .child(div().min_w_0().truncate().child(name.clone()))
+                        .child(details),
                 )
-                .when(row.problem.is_some(), |this| {
+                .when(row.columns.problem.is_some(), |this| {
                     this.child(
                         Button::new(("load-test-endpoint-repoint", index))
                             .outline()
@@ -435,7 +388,7 @@ fn render_row(
                             })),
                     )
                 })
-                .child(cell(weight, format!("Weight of “{}”", row.name)))
+                .child(cell(weight, format!("Weight of “{name}”")))
                 .child(
                     div()
                         .w(SHARE_WIDTH)
@@ -444,15 +397,15 @@ fn render_row(
                         .text_color(muted)
                         .child(format!("{}%", row.share)),
                 )
-                .child(cell(warning_ms, format!("Warning ms of “{}”", row.name)))
-                .child(cell(danger_ms, format!("Danger ms of “{}”", row.name)))
+                .child(cell(warning_ms, format!("Warning ms of “{name}”")))
+                .child(cell(danger_ms, format!("Danger ms of “{name}”")))
                 .child(
                     Button::new(("load-test-endpoint-menu", index))
                         .ghost()
                         .xsmall()
                         .icon(IconName::Ellipsis)
                         .tooltip("More")
-                        .accessibility_label(format!("More for “{}”", row.name))
+                        .accessibility_label(format!("More for “{name}”"))
                         .dropdown_menu(move |menu, _, cx| {
                             row_menu(menu, &menu_view, &menu_row, index, count, cx)
                         }),
@@ -476,7 +429,7 @@ fn row_menu(
     _: &App,
 ) -> PopupMenu {
     let id = row.id;
-    let request = row.request;
+    let request = row.columns.request;
     let items = [
         update_item("Choose request…", view, move |view, window, cx| {
             view.pick_endpoint_request(id, window, cx)
@@ -484,7 +437,7 @@ fn row_menu(
         emit_item("Open request", view, move || {
             TestSuiteViewEvent::OpenRequest(request)
         })
-        .disabled(row.problem == Some(ReferenceProblem::Missing)),
+        .disabled(row.columns.problem == Some(ReferenceProblem::Missing)),
         update_item("Use test thresholds", view, move |view, window, cx| {
             view.clear_endpoint_thresholds(id, window, cx)
         })

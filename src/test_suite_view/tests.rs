@@ -122,11 +122,11 @@ fn step_rows_show_names_locations_and_broken_references() {
         .iter()
         .map(|row| {
             (
-                row.name.to_string(),
-                row.method,
-                row.location.as_ref().map(|l| l.to_string()),
+                row.columns.name.to_string(),
+                row.columns.method,
+                row.columns.location.as_ref().map(|l| l.to_string()),
                 row.enabled,
-                row.problem,
+                row.columns.problem,
             )
         })
         .collect();

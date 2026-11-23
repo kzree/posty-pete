@@ -57,12 +57,12 @@ fn endpoint_rows_show_shares_overrides_and_broken_references() {
         .iter()
         .map(|row| {
             (
-                row.name.to_string(),
-                row.method,
-                row.location.as_ref().map(|l| l.to_string()),
+                row.columns.name.to_string(),
+                row.columns.method,
+                row.columns.location.as_ref().map(|l| l.to_string()),
                 row.share,
                 (row.overridden, row.out_of_order),
-                row.problem,
+                row.columns.problem,
             )
         })
         .collect();

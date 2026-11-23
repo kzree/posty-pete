@@ -2,11 +2,10 @@ use std::sync::Arc;
 
 use domain::{
     collection::Collection,
-    request::HttpMethod,
-    test_suite::{self, ReferenceProblem, RequestRef, TestSuite},
+    test_suite::{self, RequestRef, TestSuite},
 };
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Role,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _,
 };
 use gpui_component::{
@@ -21,9 +20,8 @@ use uuid::Uuid;
 use super::{ApiPage, run::ShownRun};
 use crate::test_suite_view::{
     TestSuiteView,
-    request_picker::{
-        DELETED_REQUEST, PickerText, no_requests_hint, open_request_picker, request_details,
-    },
+    request_picker::{PickerText, open_request_picker},
+    request_ref::{RequestColumns, no_requests_hint},
 };
 use crate::ui::rename_dialog::open_rename_dialog;
 pub(super) use row::render_past_row;
@@ -35,15 +33,9 @@ mod row;
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::test_suite_view) struct StepRow {
     pub(in crate::test_suite_view) id: Uuid,
-    pub(in crate::test_suite_view) request: RequestRef,
     pub(in crate::test_suite_view) enabled: bool,
-    pub(in crate::test_suite_view) name: SharedString,
-    /// `None` when the request is gone.
-    pub(in crate::test_suite_view) method: Option<HttpMethod>,
-    /// The collection and folders holding the request.
-    pub(in crate::test_suite_view) location: Option<SharedString>,
     pub(in crate::test_suite_view) checks: usize,
-    pub(in crate::test_suite_view) problem: Option<ReferenceProblem>,
+    pub(in crate::test_suite_view) columns: RequestColumns,
 }
 
 /// The suite's steps as rows, in order; empty for a load test.
@@ -57,23 +49,17 @@ pub(in crate::test_suite_view) fn step_rows(
     let broken = test_suite::references(suite, collections);
     api.steps
         .iter()
-        .map(|step| {
-            let found = request_details(step.request, collections);
-            let name = step
-                .name
-                .as_deref()
-                .or(found.as_ref().map(|found| found.name.as_str()))
-                .unwrap_or(DELETED_REQUEST);
-            StepRow {
-                id: step.id,
-                request: step.request,
-                enabled: step.enabled,
-                name: SharedString::from(name.to_string()),
-                method: found.as_ref().map(|found| found.method),
-                location: found.and_then(|found| found.location),
-                checks: step.checks.len(),
-                problem: broken.iter().find(|b| b.id == step.id).map(|b| b.problem),
-            }
+        .map(|step| StepRow {
+            id: step.id,
+            enabled: step.enabled,
+            checks: step.checks.len(),
+            columns: RequestColumns::new(
+                step.id,
+                step.request,
+                step.name.as_deref(),
+                &broken,
+                collections,
+            ),
         })
         .collect()
 }
@@ -117,7 +103,8 @@ impl TestSuiteView {
 
     pub fn rename_step(&mut self, step_id: Uuid, name: &str, cx: &mut Context<Self>) {
         let request_name = self.row(step_id).and_then(|row| {
-            row.request
+            row.columns
+                .request
                 .find(&self.collections)
                 .map(|(_, saved)| saved.name.clone())
         });
@@ -189,12 +176,12 @@ impl TestSuiteView {
             PickerText {
                 title: "Choose request".into(),
                 description: Some(
-                    format!("“{}” keeps its checks and extractions.", row.name).into(),
+                    format!("“{}” keeps its checks and extractions.", row.columns.name).into(),
                 ),
                 confirm: "Use request",
             },
             self.pickable_requests(),
-            Some(row.request),
+            Some(row.columns.request),
             move |request, _, cx| {
                 view.update(cx, |view, cx| view.set_step_request(step_id, request, cx))
                     .ok();
@@ -211,7 +198,7 @@ impl TestSuiteView {
         let view = cx.weak_entity();
         open_rename_dialog(
             "Rename step",
-            row.name,
+            row.columns.name,
             "Save",
             move |name, _, cx| {
                 view.update(cx, |view, cx| view.rename_step(step_id, &name, cx))

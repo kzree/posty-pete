@@ -52,7 +52,10 @@ impl TestSuiteView {
                     .child("Select a step to edit it or see its result."),
             );
         };
-        let name = self.row(step.id).map(|row| row.name).unwrap_or_default();
+        let name = self
+            .row(step.id)
+            .map(|row| row.columns.name)
+            .unwrap_or_default();
         let view = cx.weak_entity();
         let checks = step
             .checks

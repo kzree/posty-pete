@@ -34,7 +34,7 @@ impl TestSuiteView {
     ) -> (Vec<PastStep>, Option<Uuid>) {
         let run = &past.progress;
         let shown = ShownRun::past(run, past.iteration);
-        let steps = past_steps(run, shown, |id| self.row(id).map(|row| row.name));
+        let steps = past_steps(run, shown, |id| self.row(id).map(|row| row.columns.name));
         let selected = past
             .selected_step
             .filter(|id| steps.iter().any(|step| step.id == *id));

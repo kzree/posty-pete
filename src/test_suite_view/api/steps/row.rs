@@ -8,7 +8,7 @@ use gpui::{
     Styled, WeakEntity, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{
-    ActiveTheme, Icon, IconName, Sizable,
+    ActiveTheme, IconName, Sizable,
     button::{Button, ButtonVariants},
     checkbox::Checkbox,
     h_flex,
@@ -20,7 +20,9 @@ use uuid::Uuid;
 use super::StepRow;
 use crate::{
     test_suite_view::{
-        TestSuiteView, TestSuiteViewEvent, request_picker::problem_text, run::step_status,
+        TestSuiteView, TestSuiteViewEvent,
+        request_ref::{render_request_details, render_request_leading},
+        run::step_status,
     },
     ui::{
         context_menu::{emit_item, update_item},
@@ -62,34 +64,11 @@ pub(super) fn render_row(
     view: &WeakEntity<TestSuiteView>,
     cx: &mut Context<TestSuiteView>,
 ) -> AnyElement {
-    let theme = cx.theme();
-    let (muted, warning) = (theme.muted_foreground, theme.warning);
+    let muted = cx.theme().muted_foreground;
     let id = row.id;
-    let leading = match row.method {
-        Some(method) => method_label(method, cx).into_any_element(),
-        None => div()
-            .w(px(52.))
-            .flex_none()
-            .child(
-                Icon::new(IconName::TriangleAlert)
-                    .small()
-                    .text_color(warning),
-            )
-            .into_any_element(),
-    };
-    let details = match row.problem {
-        Some(problem) => h_flex()
-            .gap_1()
-            .text_color(warning)
-            .child(Icon::new(IconName::TriangleAlert).xsmall())
-            .child(problem_text(problem))
-            .into_any_element(),
-        None => div()
-            .min_w_0()
-            .truncate()
-            .child(row.location.clone().unwrap_or_default())
-            .into_any_element(),
-    };
+    let leading = render_request_leading(&row.columns, cx);
+    let details = render_request_details(&row.columns, cx);
+    let name = row.columns.name.clone();
     let menu_view = view.clone();
     let context_view = view.clone();
     let element_id = SharedString::from(format!("test-suite-step-{id}"));
@@ -98,16 +77,16 @@ pub(super) fn render_row(
     let dragged = DraggedStep {
         id,
         index,
-        name: row.name.clone(),
-        method: row.method,
+        name: name.clone(),
+        method: row.columns.method,
     };
-    row_frame(element_id.clone(), row.name.clone(), selected, cx)
+    row_frame(element_id.clone(), name.clone(), selected, cx)
         .relative()
         .on_click(cx.listener(move |this, _, window, cx| this.select_step(Some(id), window, cx)))
         .child(
             Checkbox::new(("test-suite-step-enabled", index))
                 .checked(row.enabled)
-                .accessibility_label(format!("Run “{}”", row.name))
+                .accessibility_label(format!("Run “{name}”"))
                 .on_click(cx.listener(move |this, checked: &bool, _, cx| {
                     this.set_step_enabled(id, *checked, cx)
                 })),
@@ -122,11 +101,11 @@ pub(super) fn render_row(
                         .min_w_0()
                         .truncate()
                         .when(!row.enabled, |this| this.text_color(muted))
-                        .child(row.name.clone()),
+                        .child(name.clone()),
                 )
-                .child(div().text_xs().text_color(muted).child(details)),
+                .child(details),
         )
-        .when(row.problem.is_some(), |this| {
+        .when(row.columns.problem.is_some(), |this| {
             this.child(
                 Button::new(("test-suite-step-repoint", index))
                     .outline()
@@ -151,7 +130,7 @@ pub(super) fn render_row(
                 .xsmall()
                 .icon(IconName::Ellipsis)
                 .tooltip("More")
-                .accessibility_label(format!("More for “{}”", row.name))
+                .accessibility_label(format!("More for “{name}”"))
                 .dropdown_menu(move |menu, _, cx| {
                     row_menu(menu, &menu_view, &menu_row, index, count, cx)
                 }),
@@ -229,7 +208,7 @@ fn row_menu(
     cx: &App,
 ) -> PopupMenu {
     let id = row.id;
-    let request = row.request;
+    let request = row.columns.request;
     let run_disabled = view
         .upgrade()
         .is_none_or(|view| view.read(cx).run_step_disabled(id).is_some());
@@ -251,7 +230,7 @@ fn row_menu(
         emit_item("Open request", view, move || {
             TestSuiteViewEvent::OpenRequest(request)
         })
-        .disabled(row.problem == Some(ReferenceProblem::Missing)),
+        .disabled(row.columns.problem == Some(ReferenceProblem::Missing)),
         PopupMenuItem::separator(),
         update_item("Move up", view, move |view, _, cx| {
             view.nudge_step(id, -1, cx)
