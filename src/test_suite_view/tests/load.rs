@@ -7,6 +7,7 @@ use super::*;
 use crate::test_suite_view::{
     load::{EndpointField, endpoints::endpoint_rows},
     number_field::NumberField,
+    row_drag::{Place, drop_index},
 };
 
 fn endpoints(suite: &TestSuite) -> &[LoadEndpoint] {
@@ -128,6 +129,44 @@ fn endpoint_edits_are_emitted_right_away(cx: &mut TestAppContext) {
             .number_input(NumberField::Endpoint(ids[1], EndpointField::Weight)))
             .is_none()
     );
+}
+
+#[gpui::test]
+fn dropping_an_endpoint_moves_it_and_saves_at_once(cx: &mut TestAppContext) {
+    let f = fixture();
+    let all = [
+        load_endpoint(f.health, 1),
+        load_endpoint(f.get_user, 2),
+        load_endpoint(f.ping, 3),
+    ];
+    let ids = all.each_ref().map(|e| e.id);
+    let suite = load_test(Some(f.collection.id), all.into());
+    let (view, events, cx) = open(&f, &suite, cx);
+    let drop = |from: usize, row: usize, place: Place, cx: &mut VisualTestContext| {
+        if let Some(to) = drop_index(from, row, place) {
+            view.update(cx, |view, cx| view.move_endpoint(ids[from], to, cx));
+        }
+    };
+
+    drop(0, 1, Place::Before, cx);
+    drop(0, 0, Place::After, cx);
+    assert!(events.borrow().is_empty());
+
+    drop(0, 2, Place::After, cx);
+    assert_eq!(events.borrow().len(), 1);
+    let order = |events: &Events| -> Vec<(Uuid, u32)> {
+        endpoints(&last_emitted(events))
+            .iter()
+            .map(|e| (e.id, e.weight))
+            .collect()
+    };
+    assert_eq!(order(&events), [(ids[1], 2), (ids[2], 3), (ids[0], 1)]);
+    let weight = number(
+        &view,
+        NumberField::Endpoint(ids[0], EndpointField::Weight),
+        cx,
+    );
+    assert_eq!(text(&weight, cx), "1");
 }
 
 #[gpui::test]

@@ -1,11 +1,8 @@
-use domain::{
-    request::HttpMethod,
-    test_suite::{ReferenceProblem, StepProgress},
-};
+use domain::test_suite::{ReferenceProblem, StepProgress};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, ElementId, InteractiveElement, IntoElement,
-    ParentElement, Pixels, Point, Render, Role, SharedString, Stateful, StatefulInteractiveElement,
-    Styled, WeakEntity, Window, div, prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement, Role,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, WeakEntity, div,
+    prelude::FluentBuilder as _,
 };
 use gpui_component::{
     ActiveTheme, IconName, Sizable,
@@ -22,12 +19,10 @@ use crate::{
     test_suite_view::{
         TestSuiteView, TestSuiteViewEvent,
         request_ref::{render_request_details, render_request_leading},
+        row_drag::{DraggedRow, drag_source, drop_zones},
         run::step_status,
     },
-    ui::{
-        context_menu::{emit_item, update_item},
-        method_label::method_label,
-    },
+    ui::context_menu::{emit_item, update_item},
 };
 
 fn check_count(count: usize) -> SharedString {
@@ -36,23 +31,6 @@ fn check_count(count: usize) -> SharedString {
         1 => "1 check".into(),
         n => format!("{n} checks").into(),
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Place {
-    Before,
-    After,
-}
-
-/// Where a step at index `from` ends up when dropped `place` the row at
-/// `row`, as the `to` of [`test_suite::move_step`]; `None` if it stays put.
-fn drop_index(from: usize, row: usize, place: Place) -> Option<usize> {
-    let insert = match place {
-        Place::Before => row,
-        Place::After => row + 1,
-    };
-    let to = if insert > from { insert - 1 } else { insert };
-    (to != from).then_some(to)
 }
 
 pub(super) fn render_row(
@@ -74,14 +52,14 @@ pub(super) fn render_row(
     let element_id = SharedString::from(format!("test-suite-step-{id}"));
     let menu_row = row.clone();
     let context_row = row.clone();
-    let dragged = DraggedStep {
+    let dragged = DraggedRow {
         id,
         index,
         name: name.clone(),
         method: row.columns.method,
     };
-    row_frame(element_id.clone(), name.clone(), selected, cx)
-        .relative()
+    let row_element = row_frame(element_id.clone(), name.clone(), selected, cx).relative();
+    drag_source(row_element, dragged)
         .on_click(cx.listener(move |this, _, window, cx| this.select_step(Some(id), window, cx)))
         .child(
             Checkbox::new(("test-suite-step-enabled", index))
@@ -135,15 +113,7 @@ pub(super) fn render_row(
                     row_menu(menu, &menu_view, &menu_row, index, count, cx)
                 }),
         )
-        .on_drag(dragged, |dragged, grab, _, cx| {
-            let preview = DragPreview {
-                step: dragged.clone(),
-                grab,
-            };
-            cx.new(|_| preview)
-        })
-        .child(drop_zone(Place::Before, index, view))
-        .child(drop_zone(Place::After, index, view))
+        .children(drop_zones(index, view, TestSuiteView::move_step))
         .context_menu(move |menu, _, cx| {
             row_menu(menu, &context_view, &context_row, index, count, cx)
         })
@@ -246,89 +216,9 @@ fn row_menu(
     items.into_iter().fold(menu, PopupMenu::item)
 }
 
-/// The payload of a step row being dragged.
-#[derive(Clone)]
-struct DraggedStep {
-    id: Uuid,
-    index: usize,
-    name: SharedString,
-    method: Option<HttpMethod>,
-}
-
-/// The upper or lower half of row `row`, which drops a dragged step before
-/// or after it and shows a line there while that would move it.
-fn drop_zone(place: Place, row: usize, view: &WeakEntity<TestSuiteView>) -> impl IntoElement {
-    let zone = div().absolute().left_0().right_0().h(relative(0.5));
-    let zone = match place {
-        Place::Before => zone.top_0(),
-        Place::After => zone.bottom_0(),
-    };
-    let view = view.clone();
-    zone.drag_over::<DraggedStep>(move |style, dragged, _, cx| {
-        if drop_index(dragged.index, row, place).is_none() {
-            return style;
-        }
-        let style = match place {
-            Place::Before => style.border_t_2(),
-            Place::After => style.border_b_2(),
-        };
-        style.border_color(cx.theme().drag_border)
-    })
-    .on_drop(move |dragged: &DraggedStep, _, cx| {
-        if let Some(to) = drop_index(dragged.index, row, place) {
-            let id = dragged.id;
-            view.update(cx, |view, cx| view.move_step(id, to, cx)).ok();
-        }
-    })
-}
-
-/// The chip that follows the pointer while a step is dragged.
-struct DragPreview {
-    step: DraggedStep,
-    /// Where the row was grabbed, so the chip sits just below-right of the pointer.
-    grab: Point<Pixels>,
-}
-
-impl Render for DragPreview {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        div()
-            .pl(self.grab.x + px(8.))
-            .pt(self.grab.y + px(8.))
-            .child(
-                h_flex()
-                    .max_w(px(240.))
-                    .gap_1()
-                    .px_2()
-                    .py_1()
-                    .text_xs()
-                    .bg(theme.popover)
-                    .text_color(theme.popover_foreground)
-                    .border_1()
-                    .border_color(theme.border)
-                    .rounded(theme.radius)
-                    .shadow_md()
-                    .children(self.step.method.map(|method| method_label(method, cx)))
-                    .child(div().min_w_0().truncate().child(self.step.name.clone())),
-            )
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn drop_index_accounts_for_the_removed_step() {
-        assert_eq!(drop_index(0, 2, Place::After), Some(2));
-        assert_eq!(drop_index(0, 2, Place::Before), Some(1));
-        assert_eq!(drop_index(3, 0, Place::Before), Some(0));
-        assert_eq!(drop_index(3, 1, Place::After), Some(2));
-        assert_eq!(drop_index(1, 1, Place::Before), None);
-        assert_eq!(drop_index(1, 1, Place::After), None);
-        assert_eq!(drop_index(1, 0, Place::After), None);
-        assert_eq!(drop_index(1, 2, Place::Before), None);
-    }
 
     #[test]
     fn check_count_reads_naturally() {

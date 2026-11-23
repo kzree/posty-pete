@@ -13,14 +13,16 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    ActiveTheme, Disableable, IconName, Sizable, StyledExt,
+    ActiveTheme, Disableable, Icon, IconName, Sizable, StyledExt,
     button::{Button, ButtonVariants},
     h_flex,
     input::Input,
     menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem},
     scroll::ScrollableElement,
+    tooltip::Tooltip,
     v_flex,
 };
+use gpui_kit_assets::IconName as LucideIcon;
 use uuid::Uuid;
 
 use super::{EndpointField, LoadPage, ORDER_PROBLEM};
@@ -32,12 +34,14 @@ use crate::{
         request_ref::{
             RequestColumns, no_requests_hint, render_request_details, render_request_leading,
         },
+        row_drag::{DraggedRow, drag_source, drop_zones},
     },
     ui::context_menu::{emit_item, update_item},
 };
 
 const NUMBER_WIDTH: Pixels = px(72.);
 const SHARE_WIDTH: Pixels = px(40.);
+const HANDLE_WIDTH: Pixels = px(14.);
 
 /// What an endpoint row shows.
 #[derive(Clone, Debug, PartialEq)]
@@ -328,6 +332,7 @@ fn column_labels(cx: &App) -> impl IntoElement {
         .px_2()
         .text_xs()
         .text_color(cx.theme().muted_foreground)
+        .child(div().w(HANDLE_WIDTH).flex_none())
         .child(div().flex_1().child("Request"))
         .child(label("Weight", NUMBER_WIDTH))
         .child(label("Share", SHARE_WIDTH))
@@ -354,10 +359,17 @@ fn render_row(
     let context_view = view.clone();
     let menu_row = row.clone();
     let context_row = row.clone();
+    let dragged = DraggedRow {
+        id,
+        index,
+        name: name.clone(),
+        method: row.columns.method,
+    };
     v_flex()
         .id(SharedString::from(format!("load-test-endpoint-{id}")))
         .role(Role::ListItem)
         .aria_label(name.clone())
+        .relative()
         .px_2()
         .py_1p5()
         .gap_0p5()
@@ -367,6 +379,7 @@ fn render_row(
             h_flex()
                 .gap_2()
                 .text_sm()
+                .child(drag_handle(index, dragged, cx))
                 .children(render_request_cells(index, &row, cx))
                 .children(render_number_cells(&row, numbers, cx))
                 .child(
@@ -384,10 +397,25 @@ fn render_row(
         .when(!problems.is_empty(), |this| {
             this.child(div().text_xs().text_color(danger).child(problems.join(" ")))
         })
+        .children(drop_zones(index, view, TestSuiteView::move_endpoint))
         .context_menu(move |menu, _, cx| {
             row_menu(menu, &context_view, &context_row, index, count, cx)
         })
         .into_any_element()
+}
+
+/// The grip that drags the row; the rest of it holds inputs, which drag
+/// to select text.
+fn drag_handle(index: usize, dragged: DraggedRow, cx: &App) -> impl IntoElement {
+    let handle = div()
+        .id(("load-test-endpoint-drag", index))
+        .w(HANDLE_WIDTH)
+        .flex_none()
+        .cursor_grab()
+        .text_color(cx.theme().muted_foreground)
+        .child(Icon::new(LucideIcon::GripVertical).xsmall())
+        .tooltip(|window, cx| Tooltip::new("Drag to reorder").build(window, cx));
+    drag_source(handle, dragged)
 }
 
 /// The row's input problems, each once, then the threshold order.

@@ -32,6 +32,7 @@ mod load;
 mod number_field;
 mod request_picker;
 mod request_ref;
+mod row_drag;
 mod run;
 mod runs;
 mod typed;
