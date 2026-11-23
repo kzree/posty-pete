@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use domain::{
     http::Client,
     test_suite::{
-        ApiSuite, LoadPlan, LoadProgress, LoadSnapshot, LoadTest, RunContext, RunEvent, RunHandle,
+        ApiSuite, LoadPlan, LoadProgress, LoadSnapshot, RunContext, RunEvent, RunHandle,
         RunProgress, RunSummary, RunVariables, Step, StepResult, StepRun, TestRunRecord,
         spawn_api_run, spawn_load_test, spawn_single_step,
     },
@@ -180,18 +180,12 @@ impl TestRuns {
         self.start(suite_id, state, handle, events.map(RunUpdate::Api), cx);
     }
 
-    /// Runs `plan`, prepared from `test`, unless a load test is running.
-    pub fn run_load(
-        &mut self,
-        suite_id: Uuid,
-        plan: LoadPlan,
-        test: &LoadTest,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    /// Runs `plan` unless a load test is running.
+    pub fn run_load(&mut self, suite_id: Uuid, plan: LoadPlan, cx: &mut Context<Self>) -> bool {
         if self.running_load().is_some() || self.is_running(suite_id) {
             return false;
         }
-        let state = RunState::Load(LoadProgress::starting(&plan, test));
+        let state = RunState::Load(LoadProgress::starting(&plan));
         let (handle, snapshots) = spawn_load_test(plan);
         self.start(suite_id, state, handle, snapshots.map(RunUpdate::Load), cx);
         true

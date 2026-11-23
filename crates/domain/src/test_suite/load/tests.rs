@@ -17,7 +17,7 @@ use crate::{
     http::{self, ClientConfig, ProxyConfig},
     request::{Auth, KeyValue, Request},
     test_suite::{
-        LoadModel, LoadTest, RequestRef, RunContext, RunDuration,
+        LoadModel, LoadTest, RequestRef, RunContext, RunDuration, Thresholds,
         test_support::{RecordingSink, load_endpoint, load_limits},
     },
 };
@@ -213,11 +213,12 @@ fn virtual_users_send_back_to_back_over_reused_connections() {
     let endpoint = &plan.endpoints()[0];
     assert_eq!(endpoint.name, "GET /a");
     assert_eq!(endpoint.host, server.addr.to_string());
-    let info = LoadRunInfo::new(&plan, &test);
+    let info = LoadRunInfo::new(&plan);
     assert_eq!(info.endpoints[0].method, crate::request::HttpMethod::Get);
     assert_eq!(info.hosts(), [server.addr.to_string()]);
     assert_eq!(info.load, LoadModel::VirtualUsers(3));
-    assert_eq!(info.test, test);
+    assert_eq!(info.thresholds, test.thresholds);
+    assert_eq!(info.endpoints[0].request, test.endpoints[0].request);
 
     let (samples, notes, end) = run_for(plan, Duration::from_millis(300));
 
@@ -251,6 +252,40 @@ fn endpoints_get_requests_by_weight() {
     // Picks are exact per cycle of 4; up to 2 are cut off in flight.
     assert!(b >= 3, "{a} / {b}");
     assert!(a.abs_diff(3 * b) <= 9, "{a} / {b}");
+}
+
+#[test]
+fn the_run_info_keeps_requests_weights_and_thresholds_from_the_plan() {
+    let addr: SocketAddr = "127.0.0.1:9".parse().unwrap();
+    let (context, refs) = collection(addr, &["/a", "/b"]);
+    let mut test = load_test(&refs, &[0, 2], LoadModel::VirtualUsers(1));
+    let own = Thresholds {
+        warning_ms: Some(800),
+        danger_ms: None,
+    };
+    test.endpoints[1].thresholds = Some(own);
+    test.thresholds = Thresholds {
+        warning_ms: Some(100),
+        danger_ms: Some(500),
+    };
+
+    let info = LoadRunInfo::new(&plan(&test, &context, load_limits(10, 100)));
+
+    assert_eq!(info.thresholds, test.thresholds);
+    let kept: Vec<_> = info
+        .endpoints
+        .iter()
+        .map(|e| (e.request, e.weight, e.thresholds))
+        .collect();
+    assert_eq!(kept, [(refs[0], 1, None), (refs[1], 2, Some(own))]);
+    assert_eq!(
+        info.endpoints[0].thresholds(info.thresholds),
+        test.thresholds
+    );
+    assert_eq!(
+        info.endpoints[1].thresholds(info.thresholds),
+        own.or(test.thresholds)
+    );
 }
 
 #[test]

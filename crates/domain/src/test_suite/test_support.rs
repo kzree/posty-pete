@@ -105,6 +105,9 @@ pub fn load_progress(test: &LoadTest) -> LoadProgress {
             name: format!("Endpoint {}", index + 1),
             method: HttpMethod::Get,
             host: "127.0.0.1".into(),
+            request: endpoint.request,
+            weight: endpoint.weight,
+            thresholds: endpoint.thresholds,
         })
         .collect();
     let snapshot = LoadSnapshot {
@@ -122,13 +125,13 @@ pub fn load_progress(test: &LoadTest) -> LoadProgress {
         end: None,
     };
     let info = LoadRunInfo {
-        test: test.clone(),
         load: test.load,
         duration: match test.duration {
             RunDuration::Fixed(secs) => Some(Duration::from_secs(secs.into())),
             RunDuration::Indefinite => None,
         },
         timeout: None,
+        thresholds: test.thresholds,
         endpoints,
     };
     LoadProgress {

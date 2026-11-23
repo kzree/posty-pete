@@ -10,7 +10,9 @@ use crate::{
     http,
     request::{HttpMethod, Request},
     settings::RequestSettings,
-    test_suite::{LoadModel, LoadTest, RunContext, RunDuration, RunVariables},
+    test_suite::{
+        LoadModel, LoadTest, RequestRef, RunContext, RunDuration, RunVariables, Thresholds,
+    },
 };
 
 /// How often the requests-per-second scheduler compares the achieved rate
@@ -97,6 +99,8 @@ pub struct LoadPlan {
     pub(super) clamped: Option<Clamped>,
     pub(super) duration: Option<Duration>,
     pub(super) timeout: Option<Duration>,
+    /// The test's; endpoints may override them.
+    pub(super) thresholds: Thresholds,
     /// Requests in flight at once with requests per second: the users cap.
     pub(super) max_in_flight: u32,
     pub(super) rate_window: Duration,
@@ -110,7 +114,11 @@ pub struct PlannedEndpoint {
     pub method: HttpMethod,
     /// Where requests go, `host` or `host:port`.
     pub host: String,
+    pub request: RequestRef,
+    /// At least 1.
     pub weight: u32,
+    /// Overrides on top of the test's.
+    pub thresholds: Option<Thresholds>,
     template: Template,
 }
 
@@ -177,7 +185,9 @@ impl LoadPlan {
                 name: name.to_owned(),
                 method,
                 host,
+                request: endpoint.request,
                 weight: endpoint.weight.max(1),
+                thresholds: endpoint.thresholds,
                 template,
             });
         }
@@ -191,6 +201,7 @@ impl LoadPlan {
             clamped,
             duration,
             timeout,
+            thresholds: test.thresholds,
             max_in_flight: limits.max_virtual_users.max(1),
             rate_window: RATE_WINDOW,
         })
@@ -218,6 +229,11 @@ impl LoadPlan {
     /// Each request's, from the test or the Requests setting.
     pub fn timeout(&self) -> Option<Duration> {
         self.timeout
+    }
+
+    /// The test's, for the total and endpoints without overrides.
+    pub fn thresholds(&self) -> Thresholds {
+        self.thresholds
     }
 }
 

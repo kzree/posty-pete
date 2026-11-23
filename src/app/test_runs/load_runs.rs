@@ -1,8 +1,6 @@
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::{cell::RefCell, rc::Rc};
 
-use domain::test_suite::{
-    Clamped, LoadLimits, LoadPlan, LoadRunInfo, TestSuite, length_text, load_text,
-};
+use domain::test_suite::{Clamped, LoadLimits, LoadPlan, LoadRunInfo, length_text, load_text};
 use gpui::{Context, ParentElement, SharedString, Styled, Window, div};
 use gpui_component::{ActiveTheme as _, WindowExt as _, notification::Notification, v_flex};
 use uuid::Uuid;
@@ -31,12 +29,12 @@ impl Workspace {
             Ok(plan) => plan,
             Err(error) => return show_error(NOT_STARTED, &anyhow::Error::new(error), window, cx),
         };
-        let lines = confirmation_lines(&LoadRunInfo::new(&plan, test), plan.clamped());
-        let (suite_id, suite) = (run.suite_id, run.suite.clone());
+        let lines = confirmation_lines(&LoadRunInfo::new(&plan), plan.clamped());
+        let suite_id = run.suite_id;
         let plan = Rc::new(RefCell::new(Some(plan)));
         let this = cx.weak_entity();
         window.open_alert_dialog(cx, move |alert, _, cx| {
-            let (this, plan, suite) = (this.clone(), plan.clone(), suite.clone());
+            let (this, plan) = (this.clone(), plan.clone());
             let muted = cx.theme().muted_foreground;
             alert
                 .title("Start load test?")
@@ -52,9 +50,8 @@ impl Workspace {
                 .ok_text("Start")
                 .on_ok(move |_, window, cx| {
                     if let Some(plan) = plan.borrow_mut().take() {
-                        let suite = suite.clone();
                         this.update(cx, |this, cx| {
-                            this.start_load_run(suite_id, &suite, plan, window, cx)
+                            this.start_load_run(suite_id, plan, window, cx)
                         })
                         .ok();
                     }
@@ -66,14 +63,10 @@ impl Workspace {
     fn start_load_run(
         &mut self,
         suite_id: Uuid,
-        suite: &Arc<TestSuite>,
         plan: LoadPlan,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(test) = suite.load() else {
-            return;
-        };
         if self.test_suites.read(cx).get(suite_id).is_none()
             || self.warn_if_load_running(window, cx)
         {
@@ -81,7 +74,7 @@ impl Workspace {
         }
         let started = self
             .test_runs
-            .update(cx, |runs, cx| runs.run_load(suite_id, plan, test, cx));
+            .update(cx, |runs, cx| runs.run_load(suite_id, plan, cx));
         if started {
             self.test_suite_view
                 .update(cx, |view, cx| view.show_tab(SuiteTab::Steps, cx));

@@ -14,8 +14,8 @@ use super::{
 use crate::{
     request::HttpMethod,
     test_suite::{
-        LoadEndpoint, LoadModel, LoadTest, RequestRef, RunDuration, RunOutcome, RunRecordSummary,
-        TestRunRecord, Thresholds, api::response_query::cap,
+        LoadModel, RequestRef, RunOutcome, RunRecordSummary, TestRunRecord, Thresholds,
+        api::response_query::cap,
     },
 };
 
@@ -103,22 +103,19 @@ impl TestRunRecord {
 impl LoadRunRecord {
     fn new(progress: &LoadProgress) -> Self {
         let (info, snapshot) = (&progress.info, &progress.snapshot);
-        let endpoints = snapshot
+        let endpoints = info
             .endpoints
             .iter()
-            .filter_map(|stats| {
-                let shown = info.endpoints.iter().find(|e| e.id == stats.id)?;
-                let endpoint = info.test.endpoints.iter().find(|e| e.id == stats.id)?;
-                Some(StoredEndpoint {
-                    id: stats.id,
-                    name: cap(&shown.name),
-                    method: shown.method,
-                    host: cap(&shown.host),
-                    request: endpoint.request,
-                    weight: endpoint.weight,
-                    thresholds: endpoint.thresholds,
-                    stats: StoredLoadStats::new(&stats.stats),
-                })
+            .zip(&snapshot.endpoints)
+            .map(|(endpoint, stats)| StoredEndpoint {
+                id: endpoint.id,
+                name: cap(&endpoint.name),
+                method: endpoint.method,
+                host: cap(&endpoint.host),
+                request: endpoint.request,
+                weight: endpoint.weight,
+                thresholds: endpoint.thresholds,
+                stats: StoredLoadStats::new(&stats.stats),
             })
             .collect();
         Self {
@@ -127,7 +124,7 @@ impl LoadRunRecord {
             clamped: snapshot.notes.clamped,
             planned_duration_ms: info.duration.map(millis),
             timeout_ms: info.timeout.map(millis),
-            thresholds: info.test.thresholds,
+            thresholds: info.thresholds,
             total: StoredLoadStats::new(&snapshot.total),
             endpoints,
         }
@@ -185,35 +182,12 @@ impl LoadProgress {
 }
 
 impl LoadRunInfo {
-    /// The test is rebuilt from what the run kept, enough to rate its
-    /// latencies.
     pub fn from_record(record: &LoadRunRecord) -> Self {
-        let duration = record.planned_duration_ms.map(Duration::from_millis);
-        let test = LoadTest {
-            endpoints: record
-                .endpoints
-                .iter()
-                .map(|endpoint| LoadEndpoint {
-                    id: endpoint.id,
-                    request: endpoint.request,
-                    weight: endpoint.weight,
-                    thresholds: endpoint.thresholds,
-                })
-                .collect(),
-            load: record.load,
-            duration: duration.map_or(RunDuration::Indefinite, |d| {
-                RunDuration::Fixed(u32::try_from(d.as_secs()).unwrap_or(u32::MAX))
-            }),
-            timeout_ms: record
-                .timeout_ms
-                .map(|ms| u32::try_from(ms).unwrap_or(u32::MAX)),
-            thresholds: record.thresholds,
-        };
         Self {
-            test,
             load: record.load,
-            duration,
+            duration: record.planned_duration_ms.map(Duration::from_millis),
             timeout: record.timeout_ms.map(Duration::from_millis),
+            thresholds: record.thresholds,
             endpoints: record
                 .endpoints
                 .iter()
@@ -222,6 +196,9 @@ impl LoadRunInfo {
                     name: endpoint.name.clone(),
                     method: endpoint.method,
                     host: endpoint.host.clone(),
+                    request: endpoint.request,
+                    weight: endpoint.weight,
+                    thresholds: endpoint.thresholds,
                 })
                 .collect(),
         }

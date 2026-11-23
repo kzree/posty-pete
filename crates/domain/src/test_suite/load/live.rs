@@ -7,20 +7,19 @@ use uuid::Uuid;
 use super::{LoadEnd, LoadPlan, LoadSnapshot, LoadStats, ThresholdLevel};
 use crate::{
     request::HttpMethod,
-    test_suite::{LoadModel, LoadTest, Thresholds},
+    test_suite::{LoadModel, RequestRef, Thresholds},
 };
 
 /// What a load run started with, for showing and recording it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LoadRunInfo {
-    /// The test as it was when the run started; its thresholds rate the
-    /// latencies.
-    pub test: LoadTest,
     /// After clamping to the caps.
     pub load: LoadModel,
     /// `None`: until stopped.
     pub duration: Option<Duration>,
     pub timeout: Option<Duration>,
+    /// The test's, for the total and endpoints without overrides.
+    pub thresholds: Thresholds,
     /// In the plan's order.
     pub endpoints: Vec<RunEndpoint>,
 }
@@ -32,15 +31,26 @@ pub struct RunEndpoint {
     pub method: HttpMethod,
     /// `host` or `host:port`.
     pub host: String,
+    pub request: RequestRef,
+    pub weight: u32,
+    /// Overrides on top of the test's.
+    pub thresholds: Option<Thresholds>,
+}
+
+impl RunEndpoint {
+    /// Its overrides on top of `test`'s thresholds.
+    pub fn thresholds(&self, test: Thresholds) -> Thresholds {
+        self.thresholds.map_or(test, |own| own.or(test))
+    }
 }
 
 impl LoadRunInfo {
-    pub fn new(plan: &LoadPlan, test: &LoadTest) -> Self {
+    pub fn new(plan: &LoadPlan) -> Self {
         Self {
-            test: test.clone(),
             load: plan.load(),
             duration: plan.duration(),
             timeout: plan.timeout(),
+            thresholds: plan.thresholds(),
             endpoints: plan
                 .endpoints()
                 .iter()
@@ -49,6 +59,9 @@ impl LoadRunInfo {
                     name: endpoint.name.clone(),
                     method: endpoint.method,
                     host: endpoint.host.clone(),
+                    request: endpoint.request,
+                    weight: endpoint.weight,
+                    thresholds: endpoint.thresholds,
                 })
                 .collect(),
         }
@@ -94,9 +107,9 @@ pub struct LatencyLevels {
 
 impl LoadProgress {
     /// Before any request was sent.
-    pub fn starting(plan: &LoadPlan, test: &LoadTest) -> Self {
+    pub fn starting(plan: &LoadPlan) -> Self {
         Self {
-            info: Arc::new(LoadRunInfo::new(plan, test)),
+            info: Arc::new(LoadRunInfo::new(plan)),
             snapshot: Arc::new(LoadSnapshot::starting(plan)),
         }
     }
@@ -138,7 +151,7 @@ impl LoadProgress {
 
     /// One row per endpoint in the plan's order, then the total.
     pub fn rows(&self) -> Vec<LoadRow<'_>> {
-        let test = &self.info.test;
+        let test = self.info.thresholds;
         self.snapshot
             .endpoints
             .iter()
@@ -147,13 +160,13 @@ impl LoadProgress {
                 Some(LoadRow {
                     endpoint: Some(endpoint),
                     stats: &stats.stats,
-                    thresholds: test.thresholds_for(Some(stats.id)),
+                    thresholds: endpoint.thresholds(test),
                 })
             })
             .chain([LoadRow {
                 endpoint: None,
                 stats: &self.snapshot.total,
-                thresholds: test.thresholds_for(None),
+                thresholds: test,
             }])
             .collect()
     }

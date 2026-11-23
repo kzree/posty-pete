@@ -431,8 +431,8 @@ fn a_load_run_whose_snapshots_stop_without_an_end_ends_cancelled(cx: &mut TestAp
         assert_eq!(load.snapshot.total.requests, 7);
     });
 
-    let (other, plan, test) = loopback_plan();
-    let started = runs.update(cx, |runs, cx| runs.run_load(other, plan, &test, cx));
+    let (other, plan) = loopback_plan();
+    let started = runs.update(cx, |runs, cx| runs.run_load(other, plan, cx));
     assert!(started);
     runs.update(cx, |runs, cx| runs.stop(other, cx));
 }
@@ -441,9 +441,9 @@ fn a_load_run_whose_snapshots_stop_without_an_end_ends_cancelled(cx: &mut TestAp
 fn only_one_load_test_runs_at_a_time(cx: &mut TestAppContext) {
     let (runs, _) = open(cx);
     let (running, _, _sender, _cancelled) = start_load(&runs, cx);
-    let (other, plan, test) = loopback_plan();
+    let (other, plan) = loopback_plan();
 
-    let started = runs.update(cx, |runs, cx| runs.run_load(other, plan, &test, cx));
+    let started = runs.update(cx, |runs, cx| runs.run_load(other, plan, cx));
 
     assert!(!started);
     runs.read_with(cx, |runs, _| {
@@ -453,7 +453,7 @@ fn only_one_load_test_runs_at_a_time(cx: &mut TestAppContext) {
 }
 
 /// A plan for a GET to a loopback port nothing is sent to.
-fn loopback_plan() -> (Uuid, LoadPlan, LoadTest) {
+fn loopback_plan() -> (Uuid, LoadPlan) {
     let mut collection = Collection::new("API");
     let saved = SavedRequest::new(
         "Health",
@@ -468,11 +468,16 @@ fn loopback_plan() -> (Uuid, LoadPlan, LoadTest) {
     };
     collection.items.push(Item::Request(saved));
     let suite = load_test(None, vec![load_endpoint(reference, 1)]);
-    let test = suite.load().unwrap().clone();
     let context = RunContext {
         collections: vec![Arc::new(collection)],
         ..RunContext::default()
     };
-    let plan = LoadPlan::prepare(Client::new(), &test, &context, load_limits(10, 10)).unwrap();
-    (suite.id, plan, test)
+    let plan = LoadPlan::prepare(
+        Client::new(),
+        suite.load().unwrap(),
+        &context,
+        load_limits(10, 10),
+    )
+    .unwrap();
+    (suite.id, plan)
 }
