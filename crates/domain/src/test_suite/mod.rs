@@ -137,6 +137,26 @@ pub enum LoadModel {
     RequestsPerSecond(u32),
 }
 
+impl LoadModel {
+    pub fn amount(self) -> u32 {
+        match self {
+            Self::VirtualUsers(n) | Self::RequestsPerSecond(n) => n,
+        }
+    }
+
+    /// The same kind of load with another amount.
+    pub fn with_amount(self, amount: u32) -> Self {
+        match self {
+            Self::VirtualUsers(_) => Self::VirtualUsers(amount),
+            Self::RequestsPerSecond(_) => Self::RequestsPerSecond(amount),
+        }
+    }
+
+    pub fn is_users(self) -> bool {
+        matches!(self, Self::VirtualUsers(_))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RunDuration {
     /// In seconds.

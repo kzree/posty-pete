@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 use domain::{
     settings::RequestSettings,
-    test_suite::{self, LoadModel, LoadTest, RunDuration, TestSuite, Thresholds},
+    test_suite::{
+        self, LoadLimits, LoadModel, LoadTest, RunDuration, TestSuite, Thresholds, load_unit,
+    },
 };
 use gpui::{Context, Pixels, Window, px};
 
@@ -37,9 +39,10 @@ impl LoadKind {
     const ALL: [Self; 2] = [Self::VirtualUsers, Self::RequestsPerSecond];
 
     fn of(load: LoadModel) -> Self {
-        match load {
-            LoadModel::VirtualUsers(_) => Self::VirtualUsers,
-            LoadModel::RequestsPerSecond(_) => Self::RequestsPerSecond,
+        if load.is_users() {
+            Self::VirtualUsers
+        } else {
+            Self::RequestsPerSecond
         }
     }
 
@@ -91,12 +94,6 @@ impl DurationUnit {
     }
 }
 
-fn amount(load: LoadModel) -> u32 {
-    match load {
-        LoadModel::VirtualUsers(n) | LoadModel::RequestsPerSecond(n) => n,
-    }
-}
-
 /// A test field's value in `suite`; `None` without that field, as for the
 /// load kind or duration not chosen.
 pub(in crate::test_suite_view) fn load_number(
@@ -131,13 +128,13 @@ pub(in crate::test_suite_view) fn set_load_number(
     };
     let thresholds = test.thresholds;
     let fixed = matches!(test.duration, RunDuration::Fixed(_));
-    let kind = LoadKind::of(test.load);
+    let load = test.load;
     match (field, value) {
-        (NumberField::VirtualUsers, Some(n)) if kind == LoadKind::VirtualUsers => {
-            test_suite::set_load_model(suite, LoadModel::VirtualUsers(n))
+        (NumberField::VirtualUsers, Some(n)) if load.is_users() => {
+            test_suite::set_load_model(suite, load.with_amount(n))
         }
-        (NumberField::RequestsPerSecond, Some(n)) if kind == LoadKind::RequestsPerSecond => {
-            test_suite::set_load_model(suite, LoadModel::RequestsPerSecond(n))
+        (NumberField::RequestsPerSecond, Some(n)) if !load.is_users() => {
+            test_suite::set_load_model(suite, load.with_amount(n))
         }
         (NumberField::DurationSeconds, Some(secs)) if fixed => {
             test_suite::set_run_duration(suite, RunDuration::Fixed(secs))
@@ -170,19 +167,13 @@ pub(in crate::test_suite_view) fn load_cap(
     load: LoadModel,
     requests: &RequestSettings,
 ) -> (u32, bool) {
-    let cap = match load {
-        LoadModel::VirtualUsers(_) => requests.load_max_virtual_users(),
-        LoadModel::RequestsPerSecond(_) => requests.load_max_requests_per_second(),
-    };
-    (cap, amount(load) > cap)
+    let (cap, clamped) = LoadLimits::from_settings(requests).cap_for(load);
+    (cap, clamped.is_some())
 }
 
 fn cap_text(load: LoadModel, requests: &RequestSettings) -> (String, bool) {
     let (cap, clamped) = load_cap(load, requests);
-    let unit = match load {
-        LoadModel::VirtualUsers(_) => "users",
-        LoadModel::RequestsPerSecond(_) => "req/s",
-    };
+    let unit = load_unit(load, true);
     let text = if clamped {
         format!("Above the cap of {cap} {unit} in Settings › Requests, so it runs at {cap}.")
     } else {
@@ -193,9 +184,9 @@ fn cap_text(load: LoadModel, requests: &RequestSettings) -> (String, bool) {
 
 /// What an empty timeout uses.
 pub(in crate::test_suite_view) fn timeout_hint(requests: &RequestSettings) -> String {
-    match requests.timeout_secs {
-        0 => "Empty: no timeout, from Settings › Requests.".into(),
-        secs => format!("Empty: {secs} s, from Settings › Requests."),
+    match requests.timeout() {
+        None => "Empty: no timeout, from Settings › Requests.".into(),
+        Some(timeout) => format!("Empty: {} s, from Settings › Requests.", timeout.as_secs()),
     }
 }
 
@@ -225,7 +216,7 @@ impl TestSuiteView {
             return;
         };
         self.commit(cx, |suite| {
-            test_suite::set_load_model(suite, kind.with(amount(load)))
+            test_suite::set_load_model(suite, kind.with(load.amount()))
         });
         self.sync_number_inputs(true, window, cx);
     }

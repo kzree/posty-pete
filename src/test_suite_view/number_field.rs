@@ -134,10 +134,9 @@ impl NumberField {
         match self {
             Self::EndpointWarningMs(_) => fallback(thresholds.warning_ms),
             Self::EndpointDangerMs(_) => fallback(thresholds.danger_ms),
-            Self::TimeoutMs => match requests.timeout_secs {
-                0 => "None".into(),
-                secs => (u64::from(secs) * 1000).to_string().into(),
-            },
+            Self::TimeoutMs => requests.timeout().map_or("None".into(), |timeout| {
+                timeout.as_millis().to_string().into()
+            }),
             _ => self.rule().placeholder.into(),
         }
     }

@@ -370,6 +370,26 @@ fn load_over_the_caps_is_clamped_and_noted_first() {
 }
 
 #[test]
+fn caps_are_per_kind_and_at_least_one() {
+    let limits = load_limits(2, 20);
+    assert_eq!(limits.cap_for(LoadModel::VirtualUsers(2)), (2, None));
+    assert_eq!(
+        limits.cap_for(LoadModel::RequestsPerSecond(21)),
+        (
+            20,
+            Some(Clamped {
+                requested: 21,
+                cap: 20
+            })
+        )
+    );
+    assert_eq!(
+        load_limits(0, 0).cap_for(LoadModel::VirtualUsers(1)),
+        (1, None)
+    );
+}
+
+#[test]
 fn cancelling_stops_at_once_and_aborts_requests_in_flight() {
     let server = Server::start(|_| slow(Duration::from_secs(5)));
     let (context, refs) = collection(server.addr, &["/hang"]);

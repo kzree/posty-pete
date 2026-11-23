@@ -33,9 +33,21 @@ impl LoadLimits {
         Self {
             max_virtual_users: settings.load_max_virtual_users(),
             max_requests_per_second: settings.load_max_requests_per_second(),
-            timeout: (settings.timeout_secs > 0)
-                .then(|| Duration::from_secs(settings.timeout_secs.into())),
+            timeout: settings.timeout(),
         }
+    }
+
+    /// The cap for `load`'s kind (at least 1), and how it's clamped if it
+    /// asks for more.
+    pub fn cap_for(&self, load: LoadModel) -> (u32, Option<Clamped>) {
+        let cap = if load.is_users() {
+            self.max_virtual_users
+        } else {
+            self.max_requests_per_second
+        }
+        .max(1);
+        let requested = load.amount();
+        (cap, (requested > cap).then_some(Clamped { requested, cap }))
     }
 }
 
@@ -261,23 +273,12 @@ fn clamp(
     load: LoadModel,
     limits: LoadLimits,
 ) -> Result<(LoadModel, Option<Clamped>), LoadStartError> {
-    let (requested, cap, rebuild): (u32, u32, fn(u32) -> LoadModel) = match load {
-        LoadModel::VirtualUsers(users) => {
-            (users, limits.max_virtual_users, LoadModel::VirtualUsers)
-        }
-        LoadModel::RequestsPerSecond(rate) => (
-            rate,
-            limits.max_requests_per_second,
-            LoadModel::RequestsPerSecond,
-        ),
-    };
-    if requested == 0 {
+    if load.amount() == 0 {
         return Err(LoadStartError::NoLoad(load));
     }
-    let cap = cap.max(1);
-    if requested > cap {
-        Ok((rebuild(cap), Some(Clamped { requested, cap })))
-    } else {
-        Ok((load, None))
-    }
+    let (cap, clamped) = limits.cap_for(load);
+    Ok(match clamped {
+        Some(clamped) => (load.with_amount(cap), Some(clamped)),
+        None => (load, None),
+    })
 }

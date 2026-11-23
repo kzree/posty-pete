@@ -1,4 +1,4 @@
-use std::ops::RangeInclusive;
+use std::{ops::RangeInclusive, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
@@ -122,6 +122,11 @@ impl RequestSettings {
     pub const DEFAULT_LOAD_MAX_REQUESTS_PER_SECOND: u32 = 2_000;
     pub const LOAD_MAX_REQUESTS_PER_SECOND: RangeInclusive<u32> = 1..=100_000;
 
+    /// `None` when `timeout_secs` is 0.
+    pub fn timeout(&self) -> Option<Duration> {
+        (self.timeout_secs > 0).then(|| Duration::from_secs(self.timeout_secs.into()))
+    }
+
     pub fn load_max_virtual_users(&self) -> u32 {
         clamp(self.load_max_virtual_users, &Self::LOAD_MAX_VIRTUAL_USERS)
     }
@@ -187,6 +192,14 @@ impl Default for HistorySettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zero_timeout_means_none() {
+        let mut requests = RequestSettings::default();
+        assert_eq!(requests.timeout(), Some(Duration::from_secs(30)));
+        requests.timeout_secs = 0;
+        assert_eq!(requests.timeout(), None);
+    }
 
     #[test]
     fn accent_round_trips() {

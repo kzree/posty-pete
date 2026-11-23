@@ -146,8 +146,7 @@ impl ClientConfig {
             *RequestSettings::MAX_REDIRECTS.end(),
         );
         Ok(Self {
-            timeout: (settings.timeout_secs > 0)
-                .then(|| Duration::from_secs(settings.timeout_secs.into())),
+            timeout: settings.timeout(),
             max_redirects: settings.follow_redirects.then_some(max_redirects as usize),
             verify_tls: settings.verify_tls,
             proxy,

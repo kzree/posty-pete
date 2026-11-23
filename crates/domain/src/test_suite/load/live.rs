@@ -197,6 +197,15 @@ pub fn load_text(load: LoadModel) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
+/// "virtual users" or "req/s"; with `short`, "users" for virtual users.
+pub fn load_unit(load: LoadModel, short: bool) -> &'static str {
+    match load {
+        LoadModel::VirtualUsers(_) if short => "users",
+        LoadModel::VirtualUsers(_) => "virtual users",
+        LoadModel::RequestsPerSecond(_) => "req/s",
+    }
+}
+
 /// A run's length: "45 s", "2 min", "1 min 30 s".
 pub fn length_text(duration: Duration) -> String {
     let secs = duration.as_secs();
@@ -385,6 +394,12 @@ mod tests {
             load_text(LoadModel::RequestsPerSecond(200)),
             "200 requests per second"
         );
+        assert_eq!(
+            load_unit(LoadModel::VirtualUsers(5), false),
+            "virtual users"
+        );
+        assert_eq!(load_unit(LoadModel::VirtualUsers(5), true), "users");
+        assert_eq!(load_unit(LoadModel::RequestsPerSecond(5), true), "req/s");
         let secs = Duration::from_secs;
         assert_eq!(length_text(secs(45)), "45 s");
         assert_eq!(length_text(secs(120)), "2 min");

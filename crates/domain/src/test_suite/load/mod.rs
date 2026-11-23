@@ -15,7 +15,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 pub use engine::{LoadEnd, LoadNote, LoadSample, LoadSink, SampleOutcome, spawn_load_run};
 pub use live::{
     LatencyLevels, LoadProgress, LoadRow, LoadRunInfo, RunEndpoint, clock_text, length_text,
-    load_text,
+    load_text, load_unit,
 };
 use metrics::LoadCollector;
 pub use metrics::{EndpointStats, Latency, LoadNotes, LoadSnapshot, LoadStats, RateShortfall};

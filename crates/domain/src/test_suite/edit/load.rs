@@ -9,10 +9,7 @@ use crate::test_suite::{LoadModel, LoadTest, RunDuration, TestSuite, Thresholds}
 /// `false`, changing (and copying) nothing, if it's not a load test or it's
 /// the same.
 pub fn set_load_model(suite: &mut Arc<TestSuite>, load: LoadModel) -> bool {
-    let load = match load {
-        LoadModel::VirtualUsers(users) => LoadModel::VirtualUsers(users.max(1)),
-        LoadModel::RequestsPerSecond(rate) => LoadModel::RequestsPerSecond(rate.max(1)),
-    };
+    let load = load.with_amount(load.amount().max(1));
     set_field(suite, load, |t| &t.load, |t| &mut t.load)
 }
 

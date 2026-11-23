@@ -13,7 +13,7 @@ use crate::{
         number_field::{NumberField, NumberInput, field_label, number_input, render_number_field},
     },
 };
-use domain::test_suite::{RunDuration, TestSuite};
+use domain::test_suite::{RunDuration, TestSuite, load_unit};
 
 impl TestSuiteView {
     pub(in crate::test_suite_view) fn render_load_options(
@@ -31,10 +31,11 @@ impl TestSuiteView {
         let hint = |text: SharedString, color| div().text_xs().text_color(color).child(text);
 
         let kind = LoadKind::of(test.load);
-        let (load_field, load_unit) = match kind {
-            LoadKind::VirtualUsers => (NumberField::VirtualUsers, "users"),
-            LoadKind::RequestsPerSecond => (NumberField::RequestsPerSecond, "req/s"),
+        let load_field = match kind {
+            LoadKind::VirtualUsers => NumberField::VirtualUsers,
+            LoadKind::RequestsPerSecond => NumberField::RequestsPerSecond,
         };
+        let load_unit = load_unit(test.load, true);
         let (cap, clamped) = cap_text(test.load, requests);
         let load = v_flex()
             .gap_0p5()

@@ -3,7 +3,9 @@
 
 use std::time::Duration;
 
-use domain::test_suite::{LoadModel, LoadProgress, LoadRow, ThresholdLevel, clock_text};
+use domain::test_suite::{
+    LoadModel, LoadProgress, LoadRow, ThresholdLevel, clock_text, load_text, load_unit,
+};
 use gpui::{App, Context, Hsla};
 use gpui_component::ActiveTheme;
 
@@ -119,9 +121,10 @@ pub(in crate::test_suite_view) fn rate_summary(progress: &LoadProgress) -> Strin
         total.requests_per_second
     });
     match progress.info.load {
-        LoadModel::RequestsPerSecond(target) => format!("{achieved} of {target} req/s"),
-        LoadModel::VirtualUsers(1) => format!("{achieved} req/s from 1 virtual user"),
-        LoadModel::VirtualUsers(users) => format!("{achieved} req/s from {users} virtual users"),
+        load @ LoadModel::RequestsPerSecond(target) => {
+            format!("{achieved} of {target} {}", load_unit(load, false))
+        }
+        users => format!("{achieved} req/s from {}", load_text(users)),
     }
 }
 
@@ -138,10 +141,7 @@ pub(in crate::test_suite_view) fn notes(progress: &LoadProgress) -> Vec<String> 
     let notes = progress.snapshot.notes;
     let mut texts = Vec::new();
     if let Some(clamped) = notes.clamped {
-        let unit = match progress.info.load {
-            LoadModel::VirtualUsers(_) => "virtual users",
-            LoadModel::RequestsPerSecond(_) => "req/s",
-        };
+        let unit = load_unit(progress.info.load, false);
         let (ran, asks) = if progress.is_running() {
             ("Running", "asks")
         } else {
