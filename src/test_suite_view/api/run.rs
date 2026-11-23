@@ -137,18 +137,6 @@ impl TestSuiteView {
         }
     }
 
-    pub fn is_running(&self) -> bool {
-        self.body.api().is_some_and(ApiPage::is_running)
-    }
-
-    /// Whether the suite shown is an API suite with steps to run.
-    pub fn can_run(&self) -> bool {
-        self.draft
-            .as_deref()
-            .and_then(|suite| suite.api())
-            .is_some_and(|api| !api.steps.is_empty())
-    }
-
     pub(in crate::test_suite_view) fn render_run_summary(
         &self,
         cx: &mut Context<Self>,

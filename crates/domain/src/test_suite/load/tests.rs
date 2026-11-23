@@ -213,6 +213,11 @@ fn virtual_users_send_back_to_back_over_reused_connections() {
     let endpoint = &plan.endpoints()[0];
     assert_eq!(endpoint.name, "GET /a");
     assert_eq!(endpoint.host, server.addr.to_string());
+    let info = LoadRunInfo::new(&plan, &test);
+    assert_eq!(info.endpoints[0].method, crate::request::HttpMethod::Get);
+    assert_eq!(info.hosts(), [server.addr.to_string()]);
+    assert_eq!(info.load, LoadModel::VirtualUsers(3));
+    assert_eq!(info.test, test);
 
     let (samples, notes, end) = run_for(plan, Duration::from_millis(300));
 

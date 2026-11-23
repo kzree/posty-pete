@@ -21,7 +21,7 @@ impl Workspace {
             can_go_back: self.can_go(Direction::Back, cx),
             can_go_forward: self.can_go(Direction::Forward, cx),
             in_collection: self.current_collection().is_some(),
-            api_suite_shown: self.current_test_suite().is_some()
+            runnable_suite_shown: self.current_test_suite().is_some()
                 && self.test_suite_view.read(cx).can_run(),
             suite_running: self
                 .current_test_suite()

@@ -2,6 +2,7 @@
 //! each finished request reported to a [`LoadSink`].
 
 mod engine;
+mod live;
 mod metrics;
 mod plan;
 mod report;
@@ -9,6 +10,10 @@ mod thresholds;
 mod weights;
 
 pub use engine::{LoadEnd, LoadNote, LoadSample, LoadSink, SampleOutcome, spawn_load_run};
+pub use live::{
+    LatencyLevels, LoadProgress, LoadRow, LoadRunInfo, RunEndpoint, clock_text, length_text,
+    load_text,
+};
 use metrics::LoadCollector;
 pub use metrics::{EndpointStats, Latency, LoadNotes, LoadSnapshot, LoadStats, RateShortfall};
 pub use plan::{Clamped, LoadLimits, LoadPlan, LoadStartError, PlannedEndpoint};

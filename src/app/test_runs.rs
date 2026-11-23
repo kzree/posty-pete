@@ -14,6 +14,7 @@ use crate::{
     test_suite_view::SuiteTab,
 };
 
+mod load_runs;
 mod past_runs;
 
 /// What a run of the suite shown starts from.
@@ -92,7 +93,7 @@ impl Workspace {
             return;
         };
         let Some(suite) = run.suite.api().cloned() else {
-            return;
+            return self.confirm_load_run(run, window, cx);
         };
         self.test_runs.update(cx, |runs, cx| {
             runs.run_api(run.suite_id, run.client, suite, run.context, cx)
@@ -147,15 +148,15 @@ impl Workspace {
     pub(super) fn sync_test_run(&mut self, cx: &mut Context<Self>) {
         let id = self.test_suite_view.read(cx).id();
         let runs = self.test_runs.read(cx);
-        let progress = id
-            .and_then(|id| runs.state(id))
-            .and_then(RunState::api)
-            .cloned();
+        let state = id.and_then(|id| runs.state(id));
+        let progress = state.and_then(RunState::api).cloned();
+        let load = state.and_then(RunState::load).cloned();
         let step_runs = id.map(|id| runs.step_runs(id)).unwrap_or_default();
         let stopping = id.is_some_and(|id| runs.is_stopping(id));
         self.test_suite_view.update(cx, |view, cx| {
             view.set_stopping(stopping, cx);
             view.set_run(progress, cx);
+            view.set_load_run(load, cx);
             view.set_step_runs(step_runs, cx);
         });
     }

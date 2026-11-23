@@ -54,11 +54,26 @@ impl TestSuiteView {
         }
     }
 
+    pub fn is_running(&self) -> bool {
+        match &self.body {
+            SuiteBody::Api(page) => page.is_running(),
+            SuiteBody::Load(page) => page.is_running(),
+        }
+    }
+
+    /// Whether the suite shown has steps or endpoints to run.
+    pub fn can_run(&self) -> bool {
+        self.draft.as_deref().is_some_and(|suite| {
+            suite.api().is_some_and(|api| !api.steps.is_empty())
+                || suite.load().is_some_and(|load| !load.endpoints.is_empty())
+        })
+    }
+
     pub(super) fn run_button(&self) -> RunButton {
         match &self.body {
             _ if self.is_running() && self.stopping => RunButton::Stopping,
             _ if self.is_running() => RunButton::Stop,
-            SuiteBody::Load(_) => RunButton::Disabled(LoadPage::RUN_DISABLED),
+            SuiteBody::Load(_) if !self.can_run() => RunButton::Disabled(LoadPage::RUN_DISABLED),
             _ if !self.can_run() => RunButton::Disabled("Add a step to run the suite"),
             _ => RunButton::Run,
         }

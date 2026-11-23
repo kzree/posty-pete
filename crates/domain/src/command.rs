@@ -134,7 +134,7 @@ impl Command {
             Self::SaveAs | Self::FocusUrl => state.editor_shown,
             Self::SendRequest => state.editor_shown && state.has_url && !state.sending,
             Self::CancelRequest => state.sending,
-            Self::RunTestSuite => state.api_suite_shown && !state.suite_running,
+            Self::RunTestSuite => state.runnable_suite_shown && !state.suite_running,
             Self::StopTestSuite => state.suite_running,
             Self::Revert => state.editor_shown && state.dirty,
             Self::NewEnvironment => state.in_collection,
@@ -186,8 +186,8 @@ pub struct CommandState {
     pub can_go_forward: bool,
     /// The main pane shows a collection or one of its requests.
     pub in_collection: bool,
-    /// The main pane shows an API test suite.
-    pub api_suite_shown: bool,
+    /// The main pane shows a test suite with steps or endpoints to run.
+    pub runnable_suite_shown: bool,
     /// The suite the main pane shows is running.
     pub suite_running: bool,
 }
@@ -323,7 +323,7 @@ mod tests {
                 can_go_back: bit(5),
                 can_go_forward: bit(6),
                 in_collection: bit(7),
-                api_suite_shown: bit(8),
+                runnable_suite_shown: bit(8),
                 suite_running: bit(9),
             }
         })
@@ -383,11 +383,11 @@ mod tests {
     }
 
     #[test]
-    fn running_a_suite_needs_an_api_suite_page_and_stop_a_run() {
+    fn running_a_suite_needs_a_runnable_suite_page_and_stop_a_run() {
         for state in every_state() {
             assert_eq!(
                 Command::RunTestSuite.is_available(&state),
-                state.api_suite_shown && !state.suite_running,
+                state.runnable_suite_shown && !state.suite_running,
                 "{state:?}"
             );
             assert_eq!(

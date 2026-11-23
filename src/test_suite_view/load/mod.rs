@@ -1,9 +1,9 @@
-//! A load test's page below the shared header: its load, duration, timeout
-//! and thresholds, then its endpoints; the live view follows.
+//! A load test's page below the shared header: its current or last run,
+//! then its load, duration, timeout and thresholds, then its endpoints.
 
 use std::sync::Arc;
 
-use domain::test_suite::{self, LoadEndpoint, TestSuite, Thresholds};
+use domain::test_suite::{self, LoadEndpoint, LoadProgress, TestSuite, Thresholds};
 use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div};
 use gpui_component::v_flex;
 use uuid::Uuid;
@@ -13,6 +13,7 @@ use super::{TestSuiteView, number_field::NumberField, number_field::NumberInput}
 use options::DurationUnit;
 
 pub(super) mod endpoints;
+pub(super) mod live;
 pub(super) mod options;
 
 pub(super) const ORDER_PROBLEM: &str = "Danger must be at least the warning time.";
@@ -24,10 +25,12 @@ pub(super) struct LoadPage {
     pub(super) duration_unit: DurationUnit,
     /// The fixed duration before switching to until stopped, to go back to.
     pub(super) last_fixed_secs: Option<u32>,
+    /// The test's current or last run, from [`TestSuiteView::set_load_run`].
+    pub(super) run: Option<LoadProgress>,
 }
 
 impl LoadPage {
-    pub(super) const RUN_DISABLED: &str = "Running load tests comes in a later version";
+    pub(super) const RUN_DISABLED: &str = "Add an endpoint to run the load test";
 
     pub(super) fn new(window: &mut Window, cx: &mut Context<TestSuiteView>) -> Self {
         Self {
@@ -36,6 +39,7 @@ impl LoadPage {
                 .into(),
             duration_unit: DurationUnit::Seconds,
             last_fixed_secs: None,
+            run: None,
         }
     }
 
@@ -44,6 +48,11 @@ impl LoadPage {
         self.numbers
             .retain(|number| options::TEST_FIELDS.contains(&number.field));
         self.last_fixed_secs = None;
+        self.run = None;
+    }
+
+    pub(super) fn is_running(&self) -> bool {
+        self.run.as_ref().is_some_and(LoadProgress::is_running)
     }
 }
 
@@ -104,6 +113,7 @@ impl TestSuiteView {
         v_flex()
             .flex_1()
             .min_h_0()
+            .children(self.render_load_run(cx))
             .child(self.render_load_options(suite, page, cx))
             .child(self.render_endpoints(suite, page, cx))
             .into_any_element()

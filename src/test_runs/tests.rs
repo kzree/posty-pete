@@ -1,8 +1,15 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
-use domain::test_suite::{
-    RunOutcome, StepState,
-    test_support::{api_suite, run_handle, run_summary, step_finished, step_result, steps},
+use domain::{
+    collection::{Collection, Item, SavedRequest},
+    request::Request,
+    test_suite::{
+        LoadEnd, RequestRef, RunOutcome, StepState,
+        test_support::{
+            api_suite, load_endpoint, load_limits, load_progress, load_stats, load_test,
+            request_ref, run_handle, run_summary, step_finished, step_result, steps,
+        },
+    },
 };
 use futures::channel::{mpsc, oneshot::Canceled};
 use gpui::{AppContext as _, Entity, TestAppContext};
@@ -228,4 +235,151 @@ fn keeping_previews_reports_a_change_only_for_a_run(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     assert_eq!(*seen.borrow(), [Seen::Changed(id)]);
+}
+
+/// Starts a load run of a one-endpoint test fed by the returned sender.
+fn start_load(
+    runs: &Entity<TestRuns>,
+    cx: &mut TestAppContext,
+) -> (
+    Uuid,
+    LoadProgress,
+    mpsc::UnboundedSender<Arc<LoadSnapshot>>,
+    oneshot::Receiver<()>,
+) {
+    let suite = load_test(None, vec![load_endpoint(request_ref(), 1)]);
+    let progress = load_progress(suite.load().unwrap());
+    let (sender, snapshots) = mpsc::unbounded();
+    let (handle, cancelled) = run_handle();
+    let state = RunState::Load(progress.clone());
+    runs.update(cx, |runs, cx| {
+        runs.start(suite.id, state, handle, snapshots.map(RunUpdate::Load), cx)
+    });
+    (suite.id, progress, sender, cancelled)
+}
+
+fn ended(progress: &LoadProgress, cancelled: bool) -> Arc<LoadSnapshot> {
+    let mut snapshot = (*progress.snapshot).clone();
+    snapshot.elapsed = Duration::from_secs(2);
+    snapshot.end = Some(LoadEnd {
+        cancelled,
+        elapsed: snapshot.elapsed,
+    });
+    Arc::new(snapshot)
+}
+
+#[gpui::test]
+fn a_load_run_shows_its_snapshots_and_ends_with_the_last(cx: &mut TestAppContext) {
+    let (runs, seen) = open(cx);
+    let (id, progress, sender, mut cancelled) = start_load(&runs, cx);
+    runs.read_with(cx, |runs, _| {
+        assert!(runs.is_running(id));
+        assert_eq!(runs.running(), [id]);
+        assert_eq!(runs.running_load(), Some(id));
+    });
+
+    let mut snapshot = (*progress.snapshot).clone();
+    snapshot.total = load_stats(7, [1, 2, 3, 4]);
+    sender.unbounded_send(Arc::new(snapshot)).unwrap();
+    cx.run_until_parked();
+    runs.read_with(cx, |runs, _| {
+        let load = runs.state(id).and_then(RunState::load).unwrap();
+        assert_eq!(load.snapshot.total.requests, 7);
+        assert!(runs.is_running(id));
+    });
+
+    sender.unbounded_send(ended(&progress, false)).unwrap();
+    cx.run_until_parked();
+
+    assert_eq!(
+        *seen.borrow(),
+        [
+            Seen::Changed(id),
+            Seen::Changed(id),
+            Seen::Changed(id),
+            Seen::Ended(id, None)
+        ]
+    );
+    runs.read_with(cx, |runs, _| {
+        assert!(!runs.is_running(id));
+        assert_eq!(runs.running_load(), None);
+        let end = runs.state(id).and_then(RunState::load).unwrap().end();
+        assert_eq!(end.map(|end| end.cancelled), Some(false));
+    });
+    assert_eq!(cancelled.try_recv(), Err(Canceled));
+}
+
+#[gpui::test]
+fn stopping_a_load_run_waits_for_its_last_snapshot(cx: &mut TestAppContext) {
+    let (runs, seen) = open(cx);
+    let (id, progress, sender, mut cancelled) = start_load(&runs, cx);
+    let ended_runs = Rc::new(RefCell::new(Vec::new()));
+    let sink = ended_runs.clone();
+    cx.update(|cx| {
+        cx.subscribe(&runs, move |_, event: &TestRunsEvent, _| {
+            if let TestRunsEvent::Ended(run) = event {
+                sink.borrow_mut().push(run.clone());
+            }
+        })
+        .detach()
+    });
+
+    runs.update(cx, |runs, cx| runs.stop(id, cx));
+    assert_eq!(cancelled.try_recv(), Err(Canceled));
+    runs.read_with(cx, |runs, _| {
+        assert!(runs.is_stopping(id));
+        assert_eq!(runs.running_load(), Some(id));
+    });
+
+    sender.unbounded_send(ended(&progress, true)).unwrap();
+    cx.run_until_parked();
+    assert!(!runs.read_with(cx, |runs, _| runs.is_stopping(id)));
+    assert_eq!(seen.borrow().last(), Some(&Seen::Ended(id, None)));
+    let ended_runs = ended_runs.borrow();
+    let RunState::Load(last) = &ended_runs[0].state else {
+        panic!("not a load run");
+    };
+    assert_eq!(last.end().map(|end| end.cancelled), Some(true));
+    assert_eq!(last.info, progress.info);
+    assert!(ended_runs[0].record().is_none());
+}
+
+#[gpui::test]
+fn only_one_load_test_runs_at_a_time(cx: &mut TestAppContext) {
+    let (runs, _) = open(cx);
+    let (running, _, _sender, _cancelled) = start_load(&runs, cx);
+    let (other, plan, test) = loopback_plan();
+
+    let started = runs.update(cx, |runs, cx| runs.run_load(other, plan, &test, cx));
+
+    assert!(!started);
+    runs.read_with(cx, |runs, _| {
+        assert_eq!(runs.running(), [running]);
+        assert!(runs.state(other).is_none());
+    });
+}
+
+/// A plan for a GET to a loopback port nothing is sent to.
+fn loopback_plan() -> (Uuid, LoadPlan, LoadTest) {
+    let mut collection = Collection::new("API");
+    let saved = SavedRequest::new(
+        "Health",
+        Request {
+            url: "http://127.0.0.1:9/health".into(),
+            ..Request::default()
+        },
+    );
+    let reference = RequestRef {
+        collection_id: collection.id,
+        request_id: saved.id,
+    };
+    collection.items.push(Item::Request(saved));
+    let suite = load_test(None, vec![load_endpoint(reference, 1)]);
+    let test = suite.load().unwrap().clone();
+    let context = RunContext {
+        collections: vec![Arc::new(collection)],
+        ..RunContext::default()
+    };
+    let plan = LoadPlan::prepare(Client::new(), &test, &context, load_limits(10, 10)).unwrap();
+    (suite.id, plan, test)
 }

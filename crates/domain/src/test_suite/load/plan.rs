@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::{
     http,
-    request::Request,
+    request::{HttpMethod, Request},
     settings::RequestSettings,
     test_suite::{LoadModel, LoadTest, RunContext, RunDuration, RunVariables},
 };
@@ -106,6 +106,7 @@ pub struct PlannedEndpoint {
     pub id: Uuid,
     /// The saved request's name.
     pub name: String,
+    pub method: HttpMethod,
     /// Where requests go, `host` or `host:port`.
     pub host: String,
     pub weight: u32,
@@ -165,6 +166,7 @@ impl LoadPlan {
                 (Some(host), None) => host.to_owned(),
                 (None, _) => return Err(invalid("the URL has no host".into())),
             };
+            let method = request.method;
             let template = match built.try_clone() {
                 Some(_) => Template::Cloned(built),
                 None => Template::Rebuilt(request),
@@ -172,6 +174,7 @@ impl LoadPlan {
             endpoints.push(PlannedEndpoint {
                 id: endpoint.id,
                 name: name.to_owned(),
+                method,
                 host,
                 weight: endpoint.weight.max(1),
                 template,

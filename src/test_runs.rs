@@ -4,8 +4,9 @@ use chrono::{DateTime, Utc};
 use domain::{
     http::Client,
     test_suite::{
-        ApiSuite, RunContext, RunEvent, RunHandle, RunProgress, RunSummary, RunVariables, Step,
-        StepResult, StepRun, TestRunRecord, spawn_api_run, spawn_single_step,
+        ApiSuite, LoadPlan, LoadProgress, LoadSnapshot, LoadTest, RunContext, RunEvent, RunHandle,
+        RunProgress, RunSummary, RunVariables, Step, StepResult, StepRun, TestRunRecord,
+        spawn_api_run, spawn_load_test, spawn_single_step,
     },
 };
 use futures::{Stream, StreamExt as _, channel::oneshot};
@@ -29,34 +30,50 @@ pub enum TestRunsEvent {
 #[derive(Clone)]
 pub enum RunState {
     Api(Arc<RunProgress>),
+    Load(LoadProgress),
 }
 
-/// What a run reports.
+/// What a run reports. Each is moved once, so boxing the large API event
+/// wouldn't pay off.
+#[allow(clippy::large_enum_variant)]
 enum RunUpdate {
     Api(RunEvent),
+    Load(Arc<LoadSnapshot>),
 }
 
 impl RunState {
     pub fn is_running(&self) -> bool {
         match self {
             Self::Api(progress) => progress.is_running(),
+            Self::Load(progress) => progress.is_running(),
         }
     }
 
     pub fn api(&self) -> Option<&Arc<RunProgress>> {
         match self {
             Self::Api(progress) => Some(progress),
+            Self::Load(_) => None,
+        }
+    }
+
+    pub fn load(&self) -> Option<&LoadProgress> {
+        match self {
+            Self::Load(progress) => Some(progress),
+            Self::Api(_) => None,
         }
     }
 
     fn apply(&mut self, update: RunUpdate) {
         match (self, update) {
             (Self::Api(progress), RunUpdate::Api(event)) => Arc::make_mut(progress).apply(event),
+            (Self::Load(progress), RunUpdate::Load(snapshot)) => progress.apply(snapshot),
+            _ => {}
         }
     }
 }
 
-/// A run that just ended, for recording it.
+/// A run that just ended, for recording it. A load run's state holds its
+/// last snapshot and what it started with.
 #[derive(Clone)]
 pub struct EndedRun {
     pub suite_id: Uuid,
@@ -71,6 +88,7 @@ impl EndedRun {
             RunState::Api(progress) => {
                 TestRunRecord::api(self.suite_id, self.started_at, self.finished_at, progress)
             }
+            RunState::Load(_) => None,
         }
     }
 }
@@ -123,6 +141,14 @@ impl TestRuns {
             .collect()
     }
 
+    /// The load test running now; only one runs at a time.
+    pub fn running_load(&self) -> Option<Uuid> {
+        self.runs
+            .iter()
+            .find(|(_, run)| matches!(run.state, RunState::Load(_)) && run.state.is_running())
+            .map(|(id, _)| *id)
+    }
+
     pub fn state(&self, suite_id: Uuid) -> Option<&RunState> {
         self.runs.get(&suite_id).map(|run| &run.state)
     }
@@ -143,6 +169,23 @@ impl TestRuns {
         let state = RunState::Api(Arc::new(RunProgress::new(&suite)));
         let (handle, events) = spawn_api_run(client, suite, context);
         self.start(suite_id, state, handle, events.map(RunUpdate::Api), cx);
+    }
+
+    /// Runs `plan`, prepared from `test`, unless a load test is running.
+    pub fn run_load(
+        &mut self,
+        suite_id: Uuid,
+        plan: LoadPlan,
+        test: &LoadTest,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.running_load().is_some() || self.is_running(suite_id) {
+            return false;
+        }
+        let state = RunState::Load(LoadProgress::starting(&plan, test));
+        let (handle, snapshots) = spawn_load_test(plan);
+        self.start(suite_id, state, handle, snapshots.map(RunUpdate::Load), cx);
+        true
     }
 
     /// Replaces the suite's last run and forgets its steps run on their own.

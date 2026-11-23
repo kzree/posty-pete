@@ -1,17 +1,21 @@
 //! Builders for suites, steps, step results and run records in tests.
 
-use std::{sync::Mutex, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use uuid::Uuid;
 
 use super::{
-    ApiRunRecord, ApiSuite, LoadEndpoint, LoadLimits, LoadNote, LoadSample, LoadSink, LoadTest,
-    RequestRef, ResponsePreview, RunEvent, RunHandle, RunOutcome, RunRecordSummary, RunSummary,
-    Step, StepResult, StepState, StoredStepResult, SuiteKind, SuiteType, Tally, TestRunRecord,
-    TestSuite,
+    ApiRunRecord, ApiSuite, EndpointStats, Latency, LoadEndpoint, LoadLimits, LoadNote, LoadNotes,
+    LoadProgress, LoadRunInfo, LoadSample, LoadSink, LoadSnapshot, LoadStats, LoadTest, RequestRef,
+    ResponsePreview, RunDuration, RunEndpoint, RunEvent, RunHandle, RunOutcome, RunRecordSummary,
+    RunSummary, Step, StepResult, StepState, StoredStepResult, SuiteKind, SuiteType, Tally,
+    TestRunRecord, TestSuite,
 };
-use crate::body_format::BodyFormat;
+use crate::{body_format::BodyFormat, request::HttpMethod};
 
 /// An API run record's `summary` JSON as saved before task 157: three
 /// steps over two iterations, with checks, extracted values and errors.
@@ -81,6 +85,67 @@ pub fn load_limits(max_virtual_users: u32, max_requests_per_second: u32) -> Load
         max_virtual_users,
         max_requests_per_second,
         timeout: Some(Duration::from_secs(10)),
+    }
+}
+
+/// `test` started as planned: endpoints named "Endpoint 1", "Endpoint 2"…,
+/// all GETs to 127.0.0.1, with no stats yet.
+pub fn load_progress(test: &LoadTest) -> LoadProgress {
+    let endpoints = test
+        .endpoints
+        .iter()
+        .enumerate()
+        .map(|(index, endpoint)| RunEndpoint {
+            id: endpoint.id,
+            name: format!("Endpoint {}", index + 1),
+            method: HttpMethod::Get,
+            host: "127.0.0.1".into(),
+        })
+        .collect();
+    let snapshot = LoadSnapshot {
+        elapsed: Duration::ZERO,
+        total: LoadStats::default(),
+        endpoints: test
+            .endpoints
+            .iter()
+            .map(|endpoint| EndpointStats {
+                id: endpoint.id,
+                stats: LoadStats::default(),
+            })
+            .collect(),
+        notes: LoadNotes::default(),
+        end: None,
+    };
+    let info = LoadRunInfo {
+        test: test.clone(),
+        load: test.load,
+        duration: match test.duration {
+            RunDuration::Fixed(secs) => Some(Duration::from_secs(secs.into())),
+            RunDuration::Indefinite => None,
+        },
+        timeout: None,
+        endpoints,
+    };
+    LoadProgress {
+        info: Arc::new(info),
+        snapshot: Arc::new(snapshot),
+    }
+}
+
+/// `requests` over a second, with average, p95, p99 and max `latency_ms`.
+pub fn load_stats(requests: u64, latency_ms: [u64; 4]) -> LoadStats {
+    let [average, p95, p99, max] = latency_ms.map(Duration::from_millis);
+    LoadStats {
+        requests,
+        requests_per_second: requests as f64,
+        recent_requests_per_second: requests as f64,
+        latency: Some(Latency {
+            average,
+            p95,
+            p99,
+            max,
+        }),
+        ..LoadStats::default()
     }
 }
 
