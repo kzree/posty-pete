@@ -30,4 +30,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(test)]
 mod metrics_tests;
 #[cfg(test)]
+mod scheduler_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod virtual_time;

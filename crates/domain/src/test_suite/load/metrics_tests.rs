@@ -1,6 +1,5 @@
 use std::{
     sync::Arc,
-    thread,
     time::{Duration, Instant},
 };
 
@@ -221,20 +220,22 @@ fn snapshots_come_on_a_timer_then_a_last_one_at_the_end() {
     let (end_tx, end) = oneshot::channel();
     let every = ms(20);
     let started = Instant::now();
-    let snapshots = report(collector.clone(), end, every);
+    let mut snapshots = report(collector.clone(), end, every);
     collector.record(sample(0, ms(5), SampleOutcome::Ok));
-    thread::sleep(ms(110));
+    let mut live: Vec<_> = (0..2)
+        .map(|_| block_on(snapshots.next()).unwrap())
+        .collect();
     collector.record(sample(0, ms(5), SampleOutcome::Ok));
-    let ran = started.elapsed();
     let end = LoadEnd {
         cancelled: false,
         elapsed: secs(0.111),
     };
     end_tx.send(end).unwrap();
 
-    let snapshots: Vec<_> = block_on(snapshots.collect());
+    live.extend(block_on(snapshots.collect::<Vec<_>>()));
 
-    let (last, live) = snapshots.split_last().unwrap();
+    let ran = started.elapsed();
+    let last = live.pop().unwrap();
     assert!(live.len() >= 2, "{}", live.len());
     assert!(
         live.len() as u128 <= ran.as_millis() / 20 + 1,

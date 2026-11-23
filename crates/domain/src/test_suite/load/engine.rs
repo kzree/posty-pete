@@ -2,7 +2,7 @@
 //! to a sink.
 
 use std::{
-    future::pending,
+    future::{Future, pending},
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -80,27 +80,73 @@ pub(crate) fn spawn_load_run(
 ) -> (RunHandle, oneshot::Receiver<LoadEnd>) {
     let (end_tx, end) = oneshot::channel();
     let (handle, cancel) = RunHandle::new();
-    let shared = Arc::new(Shared {
-        picker: Mutex::new(WeightedPicker::new(plan.endpoints.iter().map(|e| e.weight))),
-        plan,
-        sink,
-    });
+    let shared = Shared::new(plan, sink, Network);
     http::runtime().spawn(run(shared, cancel, end_tx));
     (handle, end)
 }
 
-struct Shared {
+/// What a run waits on: the clock and the requests. Tests swap in a fake
+/// one to drive the scheduler on virtual time.
+pub(super) trait LoadIo: Send + Sync + 'static {
+    fn now(&self) -> Instant;
+    fn sleep_until(&self, deadline: Instant) -> impl Future<Output = ()> + Send;
+    /// Sends one request to `endpoint` and reads its body.
+    fn exchange(
+        &self,
+        plan: &LoadPlan,
+        endpoint: usize,
+    ) -> impl Future<Output = (SampleOutcome, u64)> + Send;
+}
+
+/// Tokio's clock and the plan's HTTP client.
+struct Network;
+
+impl LoadIo for Network {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    async fn sleep_until(&self, deadline: Instant) {
+        tokio::time::sleep_until(deadline).await;
+    }
+
+    async fn exchange(&self, plan: &LoadPlan, endpoint: usize) -> (SampleOutcome, u64) {
+        match plan.endpoints[endpoint].request(&plan.client, plan.timeout) {
+            Ok(request) => match exchange(&plan.client, request).await {
+                Ok(status_and_bytes) => status_and_bytes,
+                Err(error) if error.is_timeout() => (SampleOutcome::Timeout, 0),
+                Err(_) => (SampleOutcome::ConnectionError, 0),
+            },
+            Err(_) => (SampleOutcome::ConnectionError, 0),
+        }
+    }
+}
+
+pub(super) struct Shared<Io> {
     plan: LoadPlan,
     sink: Arc<dyn LoadSink>,
     picker: Mutex<WeightedPicker>,
+    io: Io,
 }
 
-async fn run(
-    shared: Arc<Shared>,
+impl<Io: LoadIo> Shared<Io> {
+    pub(super) fn new(plan: LoadPlan, sink: Arc<dyn LoadSink>, io: Io) -> Arc<Self> {
+        Arc::new(Self {
+            picker: Mutex::new(WeightedPicker::new(plan.endpoints.iter().map(|e| e.weight))),
+            plan,
+            sink,
+            io,
+        })
+    }
+}
+
+pub(super) async fn run<Io: LoadIo>(
+    shared: Arc<Shared<Io>>,
     mut cancel: oneshot::Receiver<()>,
     end: oneshot::Sender<LoadEnd>,
 ) {
-    let start = Instant::now();
+    let io = &shared.io;
+    let start = io.now();
     let mut tasks = JoinSet::new();
     let cancelled = {
         let generate = async {
@@ -124,7 +170,7 @@ async fn run(
         let duration = shared.plan.duration;
         let ends = async {
             match duration {
-                Some(duration) => tokio::time::sleep_until(start + duration).await,
+                Some(duration) => io.sleep_until(start + duration).await,
                 None => pending().await,
             }
         };
@@ -138,12 +184,12 @@ async fn run(
     tasks.shutdown().await;
     let _ = end.send(LoadEnd {
         cancelled,
-        elapsed: start.elapsed(),
+        elapsed: io.now() - start,
     });
 }
 
 /// Sends back to back, picking an endpoint by weight each time.
-async fn virtual_user(shared: Arc<Shared>) {
+async fn virtual_user<Io: LoadIo>(shared: Arc<Shared<Io>>) {
     loop {
         send(&shared).await;
         tokio::task::coop::consume_budget().await;
@@ -151,34 +197,41 @@ async fn virtual_user(shared: Arc<Shared>) {
 }
 
 /// Starts requests at `rate` with at most the users cap in flight.
-async fn schedule(shared: &Arc<Shared>, tasks: &mut JoinSet<()>, rate: u32, issued: &AtomicU64) {
+async fn schedule<Io: LoadIo>(
+    shared: &Arc<Shared<Io>>,
+    tasks: &mut JoinSet<()>,
+    rate: u32,
+    issued: &AtomicU64,
+) {
+    let io = &shared.io;
     let interval = Duration::from_secs(1) / rate;
     let max_in_flight = shared.plan.max_in_flight as usize;
-    let mut next = Instant::now();
+    let mut next = io.now();
     loop {
         while tasks.try_join_next().is_some() {}
         while tasks.len() >= max_in_flight {
             tasks.join_next().await;
         }
-        tokio::time::sleep_until(next).await;
+        io.sleep_until(next).await;
         let shared = shared.clone();
         tasks.spawn(async move { send(&shared).await });
         issued.fetch_add(1, Ordering::Relaxed);
         next += interval;
-        if let Some(floor) = Instant::now().checked_sub(CATCH_UP) {
+        if let Some(floor) = io.now().checked_sub(CATCH_UP) {
             next = next.max(floor);
         }
     }
 }
 
 /// Notes when the requests started in a window fall short of the target.
-async fn watch_rate(shared: &Shared, target: u32, issued: &AtomicU64) {
+async fn watch_rate<Io: LoadIo>(shared: &Shared<Io>, target: u32, issued: &AtomicU64) {
+    let io = &shared.io;
     let window = shared.plan.rate_window;
-    let (mut since, mut counted) = (Instant::now(), 0);
+    let (mut since, mut counted) = (io.now(), 0);
     let mut lagging = false;
     loop {
-        tokio::time::sleep(window).await;
-        let (now, count) = (Instant::now(), issued.load(Ordering::Relaxed));
+        io.sleep_until(io.now() + window).await;
+        let (now, count) = (io.now(), issued.load(Ordering::Relaxed));
         let secs = (now - since).as_secs_f64();
         let started = (count - counted) as f64;
         let expected = f64::from(target) * secs;
@@ -197,21 +250,14 @@ async fn watch_rate(shared: &Shared, target: u32, issued: &AtomicU64) {
 }
 
 /// Sends one request to the next endpoint by weight and reports it.
-async fn send(shared: &Shared) {
+async fn send<Io: LoadIo>(shared: &Shared<Io>) {
     let endpoint = lock(&shared.picker).pick();
-    let plan = &shared.plan;
-    let start = Instant::now();
-    let (outcome, bytes) = match plan.endpoints[endpoint].request(&plan.client, plan.timeout) {
-        Ok(request) => match exchange(&plan.client, request).await {
-            Ok(status_and_bytes) => status_and_bytes,
-            Err(error) if error.is_timeout() => (SampleOutcome::Timeout, 0),
-            Err(_) => (SampleOutcome::ConnectionError, 0),
-        },
-        Err(_) => (SampleOutcome::ConnectionError, 0),
-    };
+    let io = &shared.io;
+    let start = io.now();
+    let (outcome, bytes) = io.exchange(&shared.plan, endpoint).await;
     shared.sink.record(LoadSample {
         endpoint,
-        elapsed: start.elapsed(),
+        elapsed: io.now() - start,
         outcome,
         bytes,
     });

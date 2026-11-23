@@ -11,7 +11,10 @@ use std::{
 
 use futures::{StreamExt as _, executor::block_on};
 
-use super::*;
+use super::{
+    virtual_time::{RecordingSink, VirtualRun, taking},
+    *,
+};
 use crate::{
     collection::{Collection, Item, SavedRequest},
     http::{self, ClientConfig, ProxyConfig},
@@ -23,33 +26,6 @@ use crate::{
 };
 
 const BODY: &str = "hello";
-
-/// Keeps every sample and note it gets.
-#[derive(Default)]
-struct RecordingSink {
-    samples: Mutex<Vec<LoadSample>>,
-    notes: Mutex<Vec<LoadNote>>,
-}
-
-impl RecordingSink {
-    fn samples(&self) -> Vec<LoadSample> {
-        self.samples.lock().unwrap().clone()
-    }
-
-    fn notes(&self) -> Vec<LoadNote> {
-        self.notes.lock().unwrap().clone()
-    }
-}
-
-impl LoadSink for RecordingSink {
-    fn record(&self, sample: LoadSample) {
-        self.samples.lock().unwrap().push(sample);
-    }
-
-    fn note(&self, note: LoadNote) {
-        self.notes.lock().unwrap().push(note);
-    }
-}
 
 struct Reply {
     status: u16,
@@ -113,6 +89,10 @@ impl Server {
         self.state.max_active.load(Ordering::SeqCst)
     }
 
+    fn requests(&self) -> usize {
+        self.state.heads.lock().unwrap().len()
+    }
+
     fn first_head(&self) -> String {
         self.state.heads.lock().unwrap()[0].clone()
     }
@@ -166,7 +146,7 @@ fn client() -> reqwest::Client {
 
 /// A collection with a bearer token, holding a GET request per path that
 /// inherits it, and their refs.
-fn collection(addr: SocketAddr, paths: &[&str]) -> (RunContext, Vec<RequestRef>) {
+pub(super) fn collection(addr: SocketAddr, paths: &[&str]) -> (RunContext, Vec<RequestRef>) {
     let mut collection = Collection::new("API");
     collection.variables = vec![KeyValue {
         enabled: true,
@@ -201,7 +181,7 @@ fn collection(addr: SocketAddr, paths: &[&str]) -> (RunContext, Vec<RequestRef>)
 }
 
 /// A test of `weights` endpoints, until stopped.
-fn load_test(refs: &[RequestRef], weights: &[u32], load: LoadModel) -> LoadTest {
+pub(super) fn load_test(refs: &[RequestRef], weights: &[u32], load: LoadModel) -> LoadTest {
     LoadTest {
         endpoints: refs
             .iter()
@@ -214,7 +194,7 @@ fn load_test(refs: &[RequestRef], weights: &[u32], load: LoadModel) -> LoadTest 
     }
 }
 
-fn plan(test: &LoadTest, context: &RunContext, limits: LoadLimits) -> LoadPlan {
+pub(super) fn plan(test: &LoadTest, context: &RunContext, limits: LoadLimits) -> LoadPlan {
     LoadPlan::prepare(client(), test, context, limits).unwrap()
 }
 
@@ -227,12 +207,8 @@ fn run_for(mut plan: LoadPlan, duration: Duration) -> (Vec<LoadSample>, Vec<Load
     (sink.samples(), sink.notes(), end)
 }
 
-fn count(samples: &[LoadSample], endpoint: usize) -> usize {
-    samples.iter().filter(|s| s.endpoint == endpoint).count()
-}
-
 #[test]
-fn virtual_users_send_back_to_back_over_reused_connections() {
+fn virtual_users_reuse_connections_and_send_the_resolved_request() {
     let server = Server::start(|_| ok());
     let (context, refs) = collection(server.addr, &["/a"]);
     let test = load_test(&refs, &[1], LoadModel::VirtualUsers(3));
@@ -262,23 +238,6 @@ fn virtual_users_send_back_to_back_over_reused_connections() {
     let head = server.first_head().to_lowercase();
     assert!(head.starts_with("get /a "), "{head}");
     assert!(head.contains("authorization: bearer secret"), "{head}");
-}
-
-#[test]
-fn endpoints_get_requests_by_weight() {
-    let server = Server::start(|_| ok());
-    let (context, refs) = collection(server.addr, &["/a", "/b"]);
-    let test = load_test(&refs, &[3, 1], LoadModel::VirtualUsers(2));
-
-    let (samples, _, _) = run_for(
-        plan(&test, &context, load_limits(10, 100)),
-        Duration::from_millis(300),
-    );
-
-    let (a, b) = (count(&samples, 0), count(&samples, 1));
-    // Picks are exact per cycle of 4; up to 2 are cut off in flight.
-    assert!(b >= 3, "{a} / {b}");
-    assert!(a.abs_diff(3 * b) <= 9, "{a} / {b}");
 }
 
 #[test]
@@ -316,56 +275,9 @@ fn the_run_info_keeps_requests_weights_and_thresholds_from_the_plan() {
 }
 
 #[test]
-fn requests_per_second_starts_requests_at_the_target_rate() {
-    let server = Server::start(|_| ok());
-    let (context, refs) = collection(server.addr, &["/a", "/b"]);
-    let test = load_test(&refs, &[1, 1], LoadModel::RequestsPerSecond(50));
-
-    let (samples, notes, end) = run_for(
-        plan(&test, &context, load_limits(10, 100)),
-        Duration::from_millis(600),
-    );
-
-    assert!(!end.cancelled);
-    // 50/s over 0.6 s, the first at once: 31. A stall only lowers it.
-    assert!((15..=36).contains(&samples.len()), "{}", samples.len());
-    assert!(count(&samples, 0).abs_diff(count(&samples, 1)) <= 1);
-    assert!(notes.is_empty(), "{notes:?}");
-}
-
-#[test]
-fn a_rate_held_back_by_the_users_cap_is_noted_with_the_achieved_rate() {
-    let server = Server::start(|_| slow(Duration::from_millis(100)));
-    let (context, refs) = collection(server.addr, &["/slow"]);
-    let test = load_test(&refs, &[1], LoadModel::RequestsPerSecond(100));
-    let mut plan = plan(&test, &context, load_limits(2, 1000));
-    plan.rate_window = Duration::from_millis(200);
-
-    let (samples, notes, _) = run_for(plan, Duration::from_millis(700));
-
-    assert!(server.max_active() <= 2, "{}", server.max_active());
-    assert!(samples.len() <= 16, "{}", samples.len());
-    let lagging: Vec<u32> = notes
-        .iter()
-        .map(|note| match note {
-            LoadNote::CantReachTargetRate {
-                target: 100,
-                achieved,
-            } => *achieved,
-            other => panic!("{other:?}"),
-        })
-        .collect();
-    assert!(!lagging.is_empty());
-    assert!(
-        lagging.iter().all(|achieved| *achieved <= 30),
-        "{lagging:?}"
-    );
-}
-
-#[test]
 fn load_over_the_caps_is_clamped() {
-    let server = Server::start(|_| ok());
-    let (context, refs) = collection(server.addr, &["/a"]);
+    let addr: SocketAddr = "127.0.0.1:9".parse().unwrap();
+    let (context, refs) = collection(addr, &["/a"]);
     let users = load_test(&refs, &[1], LoadModel::VirtualUsers(5));
     let plan = plan(&users, &context, load_limits(2, 100));
     let clamped = Clamped {
@@ -375,9 +287,10 @@ fn load_over_the_caps_is_clamped() {
     assert_eq!(plan.load(), LoadModel::VirtualUsers(2));
     assert_eq!(plan.clamped(), Some(clamped));
 
-    let (_, notes, _) = run_for(plan, Duration::from_millis(100));
-    assert!(notes.is_empty(), "{notes:?}");
-    assert!(server.max_active() <= 2, "{}", server.max_active());
+    let mut run = VirtualRun::start(plan, taking(Duration::from_millis(7)));
+    run.run_until(Duration::from_millis(100));
+    assert!(run.notes().is_empty(), "{:?}", run.notes());
+    assert_eq!(run.max_in_flight(), 2);
 
     let rate = load_test(&refs, &[1], LoadModel::RequestsPerSecond(1000));
     let plan = self::plan(&rate, &context, load_limits(2, 20));
@@ -423,9 +336,14 @@ fn cancelling_stops_at_once_and_aborts_requests_in_flight() {
     for load in [LoadModel::VirtualUsers(2), LoadModel::RequestsPerSecond(20)] {
         let test = load_test(&refs, &[1], load);
         let sink = Arc::new(RecordingSink::default());
+        let received = server.requests();
         let (handle, end) =
             spawn_load_run(plan(&test, &context, load_limits(2, 100)), sink.clone());
-        thread::sleep(Duration::from_millis(150));
+        let waiting = Instant::now();
+        while server.requests() == received {
+            assert!(waiting.elapsed() < Duration::from_secs(5), "no request");
+            thread::sleep(Duration::from_millis(5));
+        }
         let stopped = Instant::now();
         handle.cancel();
         let end = block_on(end).unwrap();
@@ -434,22 +352,6 @@ fn cancelling_stops_at_once_and_aborts_requests_in_flight() {
         assert!(stopped.elapsed() < Duration::from_secs(2));
         assert!(sink.samples().is_empty(), "{:?}", sink.samples());
     }
-}
-
-#[test]
-fn dropping_the_handle_stops_the_run() {
-    let server = Server::start(|_| ok());
-    let (context, refs) = collection(server.addr, &["/a"]);
-    let test = load_test(&refs, &[1], LoadModel::VirtualUsers(1));
-    let sink = Arc::new(RecordingSink::default());
-    let (handle, end) = spawn_load_run(plan(&test, &context, load_limits(2, 100)), sink.clone());
-    thread::sleep(Duration::from_millis(50));
-    drop(handle);
-
-    assert!(block_on(end).unwrap().cancelled);
-    let reported = sink.samples().len();
-    thread::sleep(Duration::from_millis(50));
-    assert_eq!(sink.samples().len(), reported);
 }
 
 #[test]
