@@ -8,11 +8,11 @@ use uuid::Uuid;
 
 use super::history::HistoryStore;
 use crate::test_suite::{
-    RunOutcome, RunRecordSummary, SuiteType, Tally, TestRunListing, TestRunRecord,
+    RunHeadline, RunOutcome, RunRecordSummary, SuiteType, Tally, TestRunListing, TestRunRecord,
 };
 
-/// A history database migration. `kind` leaves room for load runs, whose
-/// summary has its own format.
+/// A history database migration. `kind` tells API runs from load runs,
+/// whose summaries have their own formats.
 pub(super) const CREATE_TABLE: &str = "
     CREATE TABLE test_runs (
         id          INTEGER PRIMARY KEY,
@@ -32,12 +32,9 @@ const DELETE_CHUNK: usize = 500;
 
 impl HistoryStore {
     pub fn insert_test_run(&self, record: &TestRunRecord) -> anyhow::Result<TestRunListing> {
-        let (summary, tally, duration) = match &record.summary {
-            RunRecordSummary::Api(api) => (
-                serde_json::to_string(api)?,
-                Some(api.tally),
-                Some(Duration::from_millis(api.duration_ms)),
-            ),
+        let summary = match &record.summary {
+            RunRecordSummary::Api(api) => serde_json::to_string(api)?,
+            RunRecordSummary::Load(load) => serde_json::to_string(load)?,
         };
         let kind = record.summary.kind();
         self.conn.execute(
@@ -59,8 +56,8 @@ impl HistoryStore {
             started_at: record.started_at,
             finished_at: record.finished_at,
             outcome: record.outcome,
-            tally,
-            duration,
+            headline: Some(record.summary.headline()),
+            duration: Some(record.summary.duration()),
         })
     }
 
@@ -69,7 +66,9 @@ impl HistoryStore {
     pub fn test_runs(&self, suite_id: Uuid) -> anyhow::Result<Vec<TestRunListing>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, suite_id, kind, started_at, finished_at, outcome,
-                    json_extract(summary, '$.tally'), json_extract(summary, '$.duration_ms')
+                    json_extract(summary, '$.tally'), json_extract(summary, '$.duration_ms'),
+                    json_extract(summary, '$.total.requests'),
+                    json_extract(summary, '$.total.requests_per_second')
              FROM test_runs WHERE suite_id = ?1
              ORDER BY started_at DESC, id DESC",
         )?;
@@ -88,7 +87,7 @@ impl HistoryStore {
     /// `None` if there's no run with this id, or it can't be decoded.
     pub fn test_run(&self, id: i64) -> anyhow::Result<Option<TestRunRecord>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, suite_id, kind, started_at, finished_at, outcome, NULL, NULL, summary
+            "SELECT id, suite_id, kind, started_at, finished_at, outcome, NULL, NULL, NULL, NULL, summary
              FROM test_runs WHERE id = ?1",
         )?;
         let mut rows = stmt.query([id])?;
@@ -99,15 +98,10 @@ impl HistoryStore {
         let Some(listing) = raw.into_listing() else {
             return Ok(None);
         };
+        let summary: String = row.get(10)?;
         let summary = match listing.kind {
-            SuiteType::Api => {
-                let summary: String = row.get(8)?;
-                RunRecordSummary::Api(serde_json::from_str(&summary)?)
-            }
-            SuiteType::Load => {
-                tracing::warn!(id, "load test runs can't be read yet");
-                return Ok(None);
-            }
+            SuiteType::Api => RunRecordSummary::Api(serde_json::from_str(&summary)?),
+            SuiteType::Load => RunRecordSummary::Load(serde_json::from_str(&summary)?),
         };
         Ok(Some(TestRunRecord {
             suite_id: listing.suite_id,
@@ -143,8 +137,9 @@ impl HistoryStore {
     }
 }
 
-/// The first six columns of a `test_runs` query, plus the tally's JSON and
-/// the duration from the summary.
+/// The first six columns of a `test_runs` query, plus what the summary
+/// says for the list: an API run's tally JSON, the duration, and a load
+/// run's total requests and rate.
 struct RawListing {
     id: i64,
     suite_id: String,
@@ -154,6 +149,8 @@ struct RawListing {
     outcome: String,
     tally: Option<String>,
     duration_ms: Option<i64>,
+    requests: Option<i64>,
+    requests_per_second: Option<f64>,
 }
 
 impl RawListing {
@@ -167,23 +164,23 @@ impl RawListing {
             outcome: row.get(5)?,
             tally: row.get(6)?,
             duration_ms: row.get(7)?,
+            requests: row.get(8)?,
+            requests_per_second: row.get(9)?,
         })
     }
 
     fn into_listing(self) -> Option<TestRunListing> {
         let id = self.id;
         let decoded = (|| {
+            let kind = SuiteType::parse(&self.kind)?;
             Some(TestRunListing {
                 id,
                 suite_id: Uuid::parse_str(&self.suite_id).ok()?,
-                kind: SuiteType::parse(&self.kind)?,
+                kind,
                 started_at: DateTime::from_timestamp_millis(self.started_at)?,
                 finished_at: DateTime::from_timestamp_millis(self.finished_at)?,
                 outcome: RunOutcome::parse(&self.outcome)?,
-                tally: self
-                    .tally
-                    .as_deref()
-                    .and_then(|json| serde_json::from_str::<Tally>(json).ok()),
+                headline: self.headline(kind),
                 duration: self
                     .duration_ms
                     .map(|ms| Duration::from_millis(ms.max(0) as u64)),
@@ -193,6 +190,20 @@ impl RawListing {
             tracing::warn!(id, "skipping undecodable test run");
         }
         decoded
+    }
+
+    fn headline(&self, kind: SuiteType) -> Option<RunHeadline> {
+        match kind {
+            SuiteType::Api => self
+                .tally
+                .as_deref()
+                .and_then(|json| serde_json::from_str::<Tally>(json).ok())
+                .map(RunHeadline::Api),
+            SuiteType::Load => Some(RunHeadline::Load {
+                requests: self.requests?.max(0) as u64,
+                requests_per_second: self.requests_per_second?,
+            }),
+        }
     }
 }
 
@@ -208,7 +219,10 @@ mod tests {
         store::test_support::TempDir,
         test_suite::{
             StepState,
-            test_support::{API_RUN_RECORD_V1, api_run_record, stored_result, tally},
+            test_support::{
+                API_RUN_RECORD_V1, LOAD_RUN_RECORD_V1, api_run_record, load_run_record,
+                stored_result, tally,
+            },
         },
     };
 
@@ -242,7 +256,7 @@ mod tests {
         assert_eq!(listed, vec![inserted.clone()]);
         assert_eq!(listed[0].kind, SuiteType::Api);
         assert_eq!(listed[0].outcome, RunOutcome::Failed);
-        assert_eq!(listed[0].tally.unwrap().failed, 1);
+        assert_eq!(listed[0].headline, Some(RunHeadline::Api(tally(1, 1, 0))));
         assert_eq!(listed[0].duration, Some(Duration::from_millis(800)));
         assert_eq!(store.test_run(inserted.id).unwrap(), Some(record));
         assert_eq!(store.test_run(inserted.id + 1).unwrap(), None);
@@ -265,14 +279,64 @@ mod tests {
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].kind, SuiteType::Api);
         assert_eq!(listed[0].outcome, RunOutcome::Failed);
-        assert_eq!(listed[0].tally, Some(tally(2, 3, 1)));
+        assert_eq!(listed[0].headline, Some(RunHeadline::Api(tally(2, 3, 1))));
         assert_eq!(listed[0].duration, Some(Duration::from_millis(1234)));
 
         let record = store.test_run(listed[0].id).unwrap().unwrap();
-        let RunRecordSummary::Api(api) = &record.summary;
+        let RunRecordSummary::Api(api) = &record.summary else {
+            panic!("not an API run");
+        };
         assert_eq!(record.started_at, at("2025-11-17T12:00:00Z"));
         assert_eq!(api.results[0].len(), 3);
         assert_eq!(api.results[0][1].status_label(), Some((404, "404".into())));
+    }
+
+    #[test]
+    fn load_runs_are_listed_with_their_requests_and_read_back() {
+        let store = HistoryStore::open_in_memory().unwrap();
+        let suite = Uuid::new_v4();
+        let api = store
+            .insert_test_run(&run(suite, at("2026-11-17T11:00:00Z")))
+            .unwrap();
+        let record = load_run_record(suite, at("2026-11-17T12:00:00Z"));
+        let inserted = store.insert_test_run(&record).unwrap();
+
+        let listed = store.test_runs(suite).unwrap();
+        assert_eq!(listed, vec![inserted.clone(), api]);
+        assert_eq!(listed[0].kind, SuiteType::Load);
+        assert_eq!(listed[0].outcome, RunOutcome::Finished);
+        assert_eq!(
+            listed[0].headline,
+            Some(RunHeadline::Load {
+                requests: 400,
+                requests_per_second: 13.3,
+            })
+        );
+        assert_eq!(listed[0].duration, Some(Duration::from_millis(30_012)));
+        assert_eq!(store.test_run(inserted.id).unwrap(), Some(record));
+    }
+
+    #[test]
+    fn load_runs_saved_in_the_first_format_still_load() {
+        let store = HistoryStore::open_in_memory().unwrap();
+        let suite = Uuid::new_v4();
+        store
+            .conn
+            .execute(
+                "INSERT INTO test_runs (suite_id, kind, started_at, finished_at, outcome, summary)
+                 VALUES (?1, 'load', 1763380800000, 1763380830012, 'cancelled', ?2)",
+                params![suite.to_string(), LOAD_RUN_RECORD_V1],
+            )
+            .unwrap();
+
+        let listed = store.test_runs(suite).unwrap();
+        assert_eq!(listed[0].outcome, RunOutcome::Cancelled);
+        let record = store.test_run(listed[0].id).unwrap().unwrap();
+        let RunRecordSummary::Load(load) = &record.summary else {
+            panic!("not a load run");
+        };
+        assert_eq!(load.endpoints.len(), 2);
+        assert_eq!(load.total.timeouts, 4);
     }
 
     #[test]
@@ -332,10 +396,13 @@ mod tests {
         store
             .insert_test_run(&run(suite, now - TimeDelta::days(15)))
             .unwrap();
+        store
+            .insert_test_run(&load_run_record(suite, now - TimeDelta::days(15)))
+            .unwrap();
 
         assert_eq!(
             store.prune_test_runs(retention_cutoff(&now, 14)).unwrap(),
-            1
+            2
         );
         assert_eq!(started(&store, suite), vec![keep]);
     }
@@ -365,8 +432,11 @@ mod tests {
             })
             .unwrap();
         store.insert_test_run(&run(Uuid::new_v4(), now)).unwrap();
+        store
+            .insert_test_run(&load_run_record(Uuid::new_v4(), now))
+            .unwrap();
 
-        assert_eq!(store.clear_test_runs().unwrap(), 1);
+        assert_eq!(store.clear_test_runs().unwrap(), 2);
         assert_eq!(store.since(DateTime::UNIX_EPOCH).unwrap().len(), 1);
     }
 

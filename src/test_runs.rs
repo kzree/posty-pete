@@ -88,7 +88,9 @@ impl EndedRun {
             RunState::Api(progress) => {
                 TestRunRecord::api(self.suite_id, self.started_at, self.finished_at, progress)
             }
-            RunState::Load(_) => None,
+            RunState::Load(progress) => {
+                TestRunRecord::load(self.suite_id, self.started_at, self.finished_at, progress)
+            }
         }
     }
 }

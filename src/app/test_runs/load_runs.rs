@@ -8,7 +8,7 @@ use gpui_component::{ActiveTheme as _, WindowExt as _, notification::Notificatio
 use uuid::Uuid;
 
 use super::{PreparedRun, Workspace, show_error};
-use crate::settings::AppSettings;
+use crate::{settings::AppSettings, test_suite_view::SuiteTab};
 
 const NOT_STARTED: &str = "Couldn't run the load test";
 
@@ -83,6 +83,8 @@ impl Workspace {
             .test_runs
             .update(cx, |runs, cx| runs.run_load(suite_id, plan, test, cx));
         if started {
+            self.test_suite_view
+                .update(cx, |view, cx| view.show_tab(SuiteTab::Steps, cx));
             cx.notify();
         }
     }

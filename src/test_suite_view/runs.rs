@@ -2,7 +2,8 @@ use chrono::{DateTime, Local, TimeZone, Utc};
 use domain::{
     history::day_label,
     test_suite::{
-        RunOutcome, RunProgress, RunRecordSummary, TestRunListing, TestRunRecord, duration_text,
+        LoadProgress, RunOutcome, RunProgress, RunRecordSummary, SuiteType, TestRunListing,
+        TestRunRecord, duration_text,
     },
 };
 use gpui::{App, Context, Hsla, SharedString};
@@ -13,7 +14,8 @@ use super::{TestSuiteView, TestSuiteViewEvent};
 
 mod render;
 
-/// What an API suite's page shows below its header.
+/// What a suite's page shows below its header: the suite (its steps or
+/// endpoints) or its runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SuiteTab {
     Steps,
@@ -23,10 +25,11 @@ pub enum SuiteTab {
 impl SuiteTab {
     pub(super) const ALL: [Self; 2] = [Self::Steps, Self::Runs];
 
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            Self::Steps => "Steps",
-            Self::Runs => "Runs",
+    pub(super) fn label(self, suite_type: SuiteType) -> &'static str {
+        match (self, suite_type) {
+            (Self::Steps, SuiteType::Api) => "Steps",
+            (Self::Steps, SuiteType::Load) => "Endpoints",
+            (Self::Runs, _) => "Runs",
         }
     }
 }
@@ -54,13 +57,36 @@ pub(super) enum PastRun {
 #[derive(Debug)]
 pub(super) struct LoadedRun {
     pub(super) record: TestRunRecord,
+    pub(super) progress: PastProgress,
+}
+
+/// A saved run rebuilt as its kind's live view shows it.
+#[derive(Debug)]
+pub(super) enum PastProgress {
+    Api(Box<ApiPast>),
+    Load(LoadProgress),
+}
+
+#[derive(Debug)]
+pub(super) struct ApiPast {
     pub(super) progress: RunProgress,
+    /// The iteration (0-based) whose results the steps show.
+    pub(super) iteration: usize,
+    /// `None` shows the first step that didn't pass.
+    pub(super) selected_step: Option<Uuid>,
 }
 
 impl LoadedRun {
     fn new(record: TestRunRecord) -> Self {
         let progress = match &record.summary {
-            RunRecordSummary::Api(api) => RunProgress::from_record(record.outcome, api),
+            RunRecordSummary::Api(api) => PastProgress::Api(Box::new(ApiPast {
+                progress: RunProgress::from_record(record.outcome, api),
+                iteration: 0,
+                selected_step: None,
+            })),
+            RunRecordSummary::Load(load) => {
+                PastProgress::Load(LoadProgress::from_record(record.outcome, load))
+            }
         };
         Self { record, progress }
     }
@@ -71,10 +97,18 @@ impl LoadedRun {
 pub(super) struct OpenedRun {
     pub(super) id: i64,
     pub(super) run: PastRun,
-    /// The iteration (0-based) whose results the steps show.
-    pub(super) iteration: usize,
-    /// `None` shows the first step that didn't pass.
-    pub(super) selected_step: Option<Uuid>,
+}
+
+impl OpenedRun {
+    pub(super) fn api_mut(&mut self) -> Option<&mut ApiPast> {
+        match &mut self.run {
+            PastRun::Loaded(loaded) => match &mut loaded.progress {
+                PastProgress::Api(past) => Some(past),
+                PastProgress::Load(_) => None,
+            },
+            _ => None,
+        }
+    }
 }
 
 pub(super) struct Runs {
@@ -183,8 +217,6 @@ impl TestSuiteView {
         self.runs.opened = Some(OpenedRun {
             id,
             run: PastRun::Loading,
-            iteration: 0,
-            selected_step: None,
         });
         cx.emit(TestSuiteViewEvent::OpenRun(id));
         cx.notify();
@@ -224,24 +256,20 @@ impl TestSuiteView {
     /// Shows the opened run's results of `iteration` (0-based), if they
     /// were kept.
     pub fn show_past_iteration(&mut self, iteration: usize, cx: &mut Context<Self>) {
-        let Some(opened) = self.runs.opened.as_mut() else {
+        let Some(past) = self.runs.opened.as_mut().and_then(OpenedRun::api_mut) else {
             return;
         };
-        let last = match &opened.run {
-            PastRun::Loaded(loaded) => loaded.progress.current_iteration(),
-            _ => 0,
-        };
-        if iteration <= last && iteration != opened.iteration {
-            opened.iteration = iteration;
+        if iteration <= past.progress.current_iteration() && iteration != past.iteration {
+            past.iteration = iteration;
             cx.notify();
         }
     }
 
     pub fn select_past_step(&mut self, step_id: Uuid, cx: &mut Context<Self>) {
-        if let Some(opened) = self.runs.opened.as_mut()
-            && opened.selected_step != Some(step_id)
+        if let Some(past) = self.runs.opened.as_mut().and_then(OpenedRun::api_mut)
+            && past.selected_step != Some(step_id)
         {
-            opened.selected_step = Some(step_id);
+            past.selected_step = Some(step_id);
             cx.notify();
         }
     }
@@ -267,6 +295,7 @@ pub(super) fn outcome_look(outcome: RunOutcome, cx: &App) -> (IconName, Hsla) {
         RunOutcome::Passed => (IconName::CircleCheck, theme.success),
         RunOutcome::Failed => (IconName::CircleX, theme.danger),
         RunOutcome::Cancelled => (IconName::Ban, theme.muted_foreground),
+        RunOutcome::Finished => (IconName::CircleCheck, theme.success),
         RunOutcome::Error => (IconName::TriangleAlert, theme.danger),
     }
 }
@@ -276,6 +305,7 @@ pub(super) fn outcome_word(outcome: RunOutcome) -> &'static str {
         RunOutcome::Passed => "Passed",
         RunOutcome::Failed => "Failed",
         RunOutcome::Cancelled => "Stopped",
+        RunOutcome::Finished => "Finished",
         RunOutcome::Error => "Didn't start",
     }
 }

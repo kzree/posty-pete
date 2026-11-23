@@ -4,7 +4,7 @@ use domain::{
     collection::{Collection, Item, SavedRequest},
     request::Request,
     test_suite::{
-        LoadEnd, RequestRef, RunOutcome, StepState,
+        LoadEnd, RequestRef, RunOutcome, RunRecordSummary, StepState,
         test_support::{
             api_suite, load_endpoint, load_limits, load_progress, load_stats, load_test,
             request_ref, run_handle, run_summary, step_finished, step_result, steps,
@@ -297,7 +297,7 @@ fn a_load_run_shows_its_snapshots_and_ends_with_the_last(cx: &mut TestAppContext
             Seen::Changed(id),
             Seen::Changed(id),
             Seen::Changed(id),
-            Seen::Ended(id, None)
+            Seen::Ended(id, Some(RunOutcome::Finished))
         ]
     );
     runs.read_with(cx, |runs, _| {
@@ -334,14 +334,25 @@ fn stopping_a_load_run_waits_for_its_last_snapshot(cx: &mut TestAppContext) {
     sender.unbounded_send(ended(&progress, true)).unwrap();
     cx.run_until_parked();
     assert!(!runs.read_with(cx, |runs, _| runs.is_stopping(id)));
-    assert_eq!(seen.borrow().last(), Some(&Seen::Ended(id, None)));
+    assert_eq!(
+        seen.borrow().last(),
+        Some(&Seen::Ended(id, Some(RunOutcome::Cancelled)))
+    );
     let ended_runs = ended_runs.borrow();
     let RunState::Load(last) = &ended_runs[0].state else {
         panic!("not a load run");
     };
     assert_eq!(last.end().map(|end| end.cancelled), Some(true));
     assert_eq!(last.info, progress.info);
-    assert!(ended_runs[0].record().is_none());
+    let record = ended_runs[0]
+        .record()
+        .expect("an ended load run is recorded");
+    assert_eq!(record.suite_id, id);
+    let RunRecordSummary::Load(load) = &record.summary else {
+        panic!("not a load record");
+    };
+    assert_eq!(load.duration_ms, 2_000);
+    assert_eq!(load.endpoints.len(), 1);
 }
 
 #[gpui::test]

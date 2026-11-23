@@ -11,6 +11,8 @@ use super::super::{SuiteBody, TestSuiteView};
 
 mod render;
 
+pub(in crate::test_suite_view) use render::render_progress;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::test_suite_view) enum LoadPhase {
     Running,
@@ -140,8 +142,13 @@ pub(in crate::test_suite_view) fn notes(progress: &LoadProgress) -> Vec<String> 
             LoadModel::VirtualUsers(_) => "virtual users",
             LoadModel::RequestsPerSecond(_) => "req/s",
         };
+        let (ran, asks) = if progress.is_running() {
+            ("Running", "asks")
+        } else {
+            ("Ran", "asked")
+        };
         texts.push(format!(
-            "Running at the cap of {} {unit} in Settings › Requests; the test asks for {}.",
+            "{ran} at the cap of {} {unit} in Settings › Requests; the test {asks} for {}.",
             clamped.cap, clamped.requested
         ));
     }
@@ -157,7 +164,7 @@ pub(in crate::test_suite_view) fn notes(progress: &LoadProgress) -> Vec<String> 
 }
 
 /// "48.2" under 100, then whole numbers.
-fn rate_text(rate: f64) -> String {
+pub(in crate::test_suite_view) fn rate_text(rate: f64) -> String {
     if rate < 100.0 {
         format!("{rate:.1}")
     } else {

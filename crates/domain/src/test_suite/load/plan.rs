@@ -3,6 +3,7 @@
 
 use std::{fmt, time::Duration};
 
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
@@ -38,7 +39,7 @@ impl LoadLimits {
 
 /// The test asked for more users or requests per second than the settings
 /// allow, so it runs at the cap.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Clamped {
     pub requested: u32,
     pub cap: u32,

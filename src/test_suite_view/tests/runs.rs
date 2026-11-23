@@ -1,13 +1,18 @@
 use chrono::{DateTime, TimeDelta, Utc};
 use domain::test_suite::{
-    RunOutcome, StepProgress, StepState, SuiteType, TestRunListing, TestRunRecord,
-    test_support::{STEP_ELAPSED, api_run_record, stored_result, tally},
+    RunHeadline, RunOutcome, RunRecordSummary, StepProgress, StepState, SuiteType, TestRunListing,
+    TestRunRecord, ThresholdLevel,
+    test_support::{
+        STEP_ELAPSED, api_run_record, load_endpoint, load_run_record, load_test, stored_result,
+        tally,
+    },
 };
 
 use super::*;
 use crate::test_suite_view::{
     api::past_run::PastStep,
-    runs::{Listing, PastRun},
+    load::live::{LoadPhase, RowCells},
+    runs::{ApiPast, Listing, PastProgress, PastRun},
 };
 
 #[derive(Debug, PartialEq)]
@@ -50,7 +55,7 @@ fn listing(id: i64, suite_id: Uuid) -> TestRunListing {
         started_at: started_at(),
         finished_at: started_at() + TimeDelta::seconds(1),
         outcome: RunOutcome::Failed,
-        tally: Some(tally(1, 1, 0)),
+        headline: Some(RunHeadline::Api(tally(1, 1, 0))),
         duration: None,
     }
 }
@@ -66,13 +71,24 @@ fn run_record(suite: &TestSuite) -> TestRunRecord {
     api_run_record(suite.id, started_at(), vec![first, second], vec![results])
 }
 
-/// The opened run's steps and the one whose result shows.
-fn past_steps(view: &TestSuiteView) -> (Vec<PastStep>, Option<Uuid>) {
+fn past_progress(view: &TestSuiteView) -> &PastProgress {
     let opened = view.runs.opened.as_ref().expect("a run should be open");
     let PastRun::Loaded(loaded) = &opened.run else {
         panic!("the run should be loaded");
     };
-    view.past_steps(opened, &loaded.progress)
+    &loaded.progress
+}
+
+fn api_past(view: &TestSuiteView) -> &ApiPast {
+    let PastProgress::Api(past) = past_progress(view) else {
+        panic!("not an API run");
+    };
+    past
+}
+
+/// The opened run's steps and the one whose result shows.
+fn past_steps(view: &TestSuiteView) -> (Vec<PastStep>, Option<Uuid>) {
+    view.past_steps(api_past(view))
 }
 
 fn opened_run(view: &Entity<TestSuiteView>, cx: &mut VisualTestContext) -> Option<i64> {
@@ -153,8 +169,11 @@ fn a_past_run_shows_its_steps_and_results(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     view.read_with(cx, |view, _| {
-        let opened = view.runs.opened.as_ref().unwrap();
-        assert_eq!(opened.iteration, 0, "the second iteration wasn't kept");
+        assert_eq!(
+            api_past(view).iteration,
+            0,
+            "the second iteration wasn't kept"
+        );
         assert_eq!(past_steps(view).1, Some(first));
     });
 
@@ -267,4 +286,62 @@ fn a_failed_runs_list_retries(cx: &mut TestAppContext) {
         [Seen::LoadRuns, Seen::LoadRuns, Seen::LoadRuns]
     );
     assert!(view.read_with(cx, |view, _| matches!(view.runs.listing, Listing::Loading)));
+}
+
+#[gpui::test]
+fn a_load_test_lists_its_runs_and_shows_one_read_only(cx: &mut TestAppContext) {
+    let f = fixture();
+    let suite = load_test(None, vec![load_endpoint(f.health, 1)]);
+    let (view, _, cx) = open(&f, &suite, cx);
+    let seen = record_loads(&view, cx);
+    assert_eq!(
+        SuiteTab::ALL.map(|tab| tab.label(SuiteType::Load)),
+        ["Endpoints", "Runs"]
+    );
+
+    let mut record = load_run_record(suite.id, started_at());
+    record.outcome = RunOutcome::Cancelled;
+    let RunRecordSummary::Load(load) = &record.summary else {
+        unreachable!();
+    };
+    let listed = TestRunListing {
+        kind: SuiteType::Load,
+        outcome: RunOutcome::Cancelled,
+        headline: Some(record.summary.headline()),
+        ..listing(4, suite.id)
+    };
+    let endpoint_ids: Vec<Uuid> = load.endpoints.iter().map(|e| e.id).collect();
+    view.update(cx, |view, cx| {
+        view.show_tab(SuiteTab::Runs, cx);
+        view.set_runs(suite.id, Ok(vec![listed]), cx);
+        view.open_run(4, cx);
+        view.set_past_run(4, Ok(Some(record.clone())), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(*seen.borrow(), [Seen::LoadRuns, Seen::OpenRun(4)]);
+    view.read_with(cx, |view, _| {
+        let PastProgress::Load(progress) = past_progress(view) else {
+            panic!("not a load run");
+        };
+        assert_eq!(LoadPhase::of(progress, false), LoadPhase::Stopped);
+        let rows = progress.rows();
+        assert_eq!(
+            rows.iter()
+                .filter_map(|row| row.endpoint.map(|e| e.id))
+                .collect::<Vec<_>>(),
+            endpoint_ids
+        );
+        let slow = RowCells::new(&rows[1], progress.is_running());
+        assert_eq!(slow.requests, "100");
+        assert_eq!(slow.rate, "3.3");
+        assert_eq!(slow.latencies[0].level, Some(ThresholdLevel::Danger));
+        assert!(slow.timing_out);
+        assert_eq!(rows[2].stats.requests, 400);
+    });
+
+    view.update(cx, |view, cx| {
+        view.show_past_iteration(1, cx);
+        view.close_run(cx);
+    });
+    assert_eq!(opened_run(&view, cx), None);
 }

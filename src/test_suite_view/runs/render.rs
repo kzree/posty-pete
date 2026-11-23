@@ -1,4 +1,4 @@
-use domain::test_suite::{RunOutcome, RunRecordSummary, TestRunListing};
+use domain::test_suite::{RunHeadline, RunOutcome, RunRecordSummary, TestRunListing};
 use gpui::{
     AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
     StatefulInteractiveElement, Styled, div, px,
@@ -13,12 +13,12 @@ use gpui_component::{
 };
 
 use super::{
-    Listing, LoadedRun, OpenedRun, PastRun, SuiteTab, listing_duration, outcome_look, outcome_word,
-    started_label_now,
+    Listing, LoadedRun, OpenedRun, PastProgress, PastRun, SuiteTab, listing_duration, outcome_look,
+    outcome_word, started_label_now,
 };
 use crate::{
     settings::AppSettings,
-    test_suite_view::{TestSuiteView, run::tally_text},
+    test_suite_view::{TestSuiteView, load::live::rate_text, run::tally_text},
 };
 
 impl TestSuiteView {
@@ -26,6 +26,7 @@ impl TestSuiteView {
         &self,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let suite_type = self.body.suite_type();
         let selected = SuiteTab::ALL
             .iter()
             .position(|tab| *tab == self.runs.tab)
@@ -36,7 +37,7 @@ impl TestSuiteView {
             .small()
             .selected_index(selected)
             .on_click(cx.listener(|this, ix: &usize, _, cx| this.show_tab(SuiteTab::ALL[*ix], cx)))
-            .children(SuiteTab::ALL.map(SuiteTab::label))
+            .children(SuiteTab::ALL.map(|tab| tab.label(suite_type)))
     }
 
     pub(in crate::test_suite_view) fn render_runs(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -96,17 +97,13 @@ impl TestSuiteView {
     }
 
     /// The opened run's body, as its suite type shows runs.
-    fn render_past_body(
-        &self,
-        loaded: &LoadedRun,
-        opened: &OpenedRun,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        match (&loaded.record.summary, self.body.api()) {
-            (RunRecordSummary::Api(api), Some(page)) => {
-                self.render_api_past_run(&loaded.record, api, &loaded.progress, opened, page, cx)
+    fn render_past_body(&self, loaded: &LoadedRun, cx: &mut Context<Self>) -> AnyElement {
+        match (&loaded.record.summary, &loaded.progress, self.body.api()) {
+            (RunRecordSummary::Api(api), PastProgress::Api(past), Some(page)) => {
+                self.render_api_past_run(&loaded.record, api, past, page, cx)
             }
-            (RunRecordSummary::Api(_), None) => message("Couldn't load the run.", cx),
+            (_, PastProgress::Load(progress), _) => self.render_load_past_run(progress, cx),
+            _ => message("Couldn't load the run.", cx),
         }
     }
 
@@ -126,7 +123,7 @@ impl TestSuiteView {
                     "Run from {}",
                     started_label_now(loaded.record.started_at)
                 ))),
-                self.render_past_body(loaded, opened, cx),
+                self.render_past_body(loaded, cx),
             ),
         };
         v_flex()
@@ -176,6 +173,28 @@ fn message(text: &'static str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+fn headline_text(headline: RunHeadline, cx: &App) -> AnyElement {
+    match headline {
+        RunHeadline::Api(tally) => tally_text(tally, cx).into_any_element(),
+        RunHeadline::Load {
+            requests,
+            requests_per_second,
+        } => {
+            let requests = match requests {
+                1 => "1 request".into(),
+                n => format!("{n} requests"),
+            };
+            div()
+                .text_color(cx.theme().muted_foreground)
+                .child(format!(
+                    "{requests} · {} req/s",
+                    rate_text(requests_per_second)
+                ))
+                .into_any_element()
+        }
+    }
+}
+
 fn run_row(index: usize, run: &TestRunListing, cx: &mut Context<TestSuiteView>) -> AnyElement {
     let (radius, hover, muted) = {
         let theme = cx.theme();
@@ -207,9 +226,9 @@ fn run_row(index: usize, run: &TestRunListing, cx: &mut Context<TestSuiteView>) 
         )
         .child(div().flex_1().min_w_0().truncate().child(started))
         .children(
-            run.tally
+            run.headline
                 .filter(|_| run.outcome != RunOutcome::Error)
-                .map(|tally| tally_text(tally, cx)),
+                .map(|headline| headline_text(headline, cx)),
         )
         .child(
             div()

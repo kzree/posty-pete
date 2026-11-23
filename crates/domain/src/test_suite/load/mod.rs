@@ -5,6 +5,7 @@ mod engine;
 mod live;
 mod metrics;
 mod plan;
+mod record;
 mod report;
 mod thresholds;
 mod weights;
@@ -17,6 +18,7 @@ pub use live::{
 use metrics::LoadCollector;
 pub use metrics::{EndpointStats, Latency, LoadNotes, LoadSnapshot, LoadStats, RateShortfall};
 pub use plan::{Clamped, LoadLimits, LoadPlan, LoadStartError, PlannedEndpoint};
+pub use record::{LoadRunRecord, StoredEndpoint, StoredLatency, StoredLoadStats};
 pub use report::{LoadSnapshots, spawn_load_test};
 pub use thresholds::ThresholdLevel;
 

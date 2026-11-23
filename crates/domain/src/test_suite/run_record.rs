@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    CheckOutcome, CheckResult, ExtractedValue, ResponsePreview, RunPhase, RunProgress, StepResult,
-    StepState, SuiteType, Tally, api::response_query::cap,
+    CheckOutcome, CheckResult, ExtractedValue, LoadRunRecord, ResponsePreview, RunPhase,
+    RunProgress, StepResult, StepState, SuiteType, Tally, api::response_query::cap,
 };
 use crate::{body_format::BodyFormat, send_error::SendError};
 
@@ -23,6 +23,8 @@ pub enum RunOutcome {
     Passed,
     Failed,
     Cancelled,
+    /// A load run that ran its full duration.
+    Finished,
     /// The run couldn't start, e.g. its data file couldn't be read.
     Error,
 }
@@ -33,6 +35,7 @@ impl RunOutcome {
             Self::Passed => "passed",
             Self::Failed => "failed",
             Self::Cancelled => "cancelled",
+            Self::Finished => "finished",
             Self::Error => "error",
         }
     }
@@ -42,6 +45,7 @@ impl RunOutcome {
             "passed" => Some(Self::Passed),
             "failed" => Some(Self::Failed),
             "cancelled" => Some(Self::Cancelled),
+            "finished" => Some(Self::Finished),
             "error" => Some(Self::Error),
             _ => None,
         }
@@ -63,14 +67,43 @@ pub struct TestRunRecord {
 #[derive(Clone, Debug, PartialEq)]
 pub enum RunRecordSummary {
     Api(ApiRunRecord),
+    Load(LoadRunRecord),
 }
 
 impl RunRecordSummary {
     pub fn kind(&self) -> SuiteType {
         match self {
             Self::Api(_) => SuiteType::Api,
+            Self::Load(_) => SuiteType::Load,
         }
     }
+
+    pub fn duration(&self) -> Duration {
+        Duration::from_millis(match self {
+            Self::Api(api) => api.duration_ms,
+            Self::Load(load) => load.duration_ms,
+        })
+    }
+
+    pub fn headline(&self) -> RunHeadline {
+        match self {
+            Self::Api(api) => RunHeadline::Api(api.tally),
+            Self::Load(load) => RunHeadline::Load {
+                requests: load.total.requests,
+                requests_per_second: load.total.requests_per_second,
+            },
+        }
+    }
+}
+
+/// What a runs list shows of a run besides its outcome and time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RunHeadline {
+    Api(Tally),
+    Load {
+        requests: u64,
+        requests_per_second: f64,
+    },
 }
 
 /// A saved run, as a runs list shows it; the summary stays in the database.
@@ -82,8 +115,8 @@ pub struct TestRunListing {
     pub started_at: DateTime<Utc>,
     pub finished_at: DateTime<Utc>,
     pub outcome: RunOutcome,
-    /// Set for API runs.
-    pub tally: Option<Tally>,
+    /// `None` when the summary's counts can't be read.
+    pub headline: Option<RunHeadline>,
     /// As the run measured it, which leaves out loading the data file.
     pub duration: Option<Duration>,
 }
@@ -275,8 +308,10 @@ mod tests {
     }
 
     fn api_record(record: &TestRunRecord) -> &ApiRunRecord {
-        let RunRecordSummary::Api(api) = &record.summary;
-        api
+        match &record.summary {
+            RunRecordSummary::Api(api) => api,
+            RunRecordSummary::Load(_) => panic!("not an API run"),
+        }
     }
 
     #[test]
@@ -424,6 +459,7 @@ mod tests {
             RunOutcome::Passed,
             RunOutcome::Failed,
             RunOutcome::Cancelled,
+            RunOutcome::Finished,
             RunOutcome::Error,
         ] {
             assert_eq!(RunOutcome::parse(outcome.as_str()), Some(outcome));

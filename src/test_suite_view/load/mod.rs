@@ -8,13 +8,14 @@ use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div}
 use gpui_component::v_flex;
 use uuid::Uuid;
 
-use super::{TestSuiteView, number_field::NumberField, number_field::NumberInput};
+use super::{SuiteTab, TestSuiteView, number_field::NumberField, number_field::NumberInput};
 
 use options::DurationUnit;
 
 pub(super) mod endpoints;
 pub(super) mod live;
 pub(super) mod options;
+mod past_run;
 
 pub(super) const ORDER_PROBLEM: &str = "Danger must be at least the warning time.";
 
@@ -110,9 +111,19 @@ impl TestSuiteView {
         if suite.load().is_none() {
             return div().into_any_element();
         }
+        let tabs = self.render_suite_tabs(cx);
+        if self.runs.tab == SuiteTab::Runs {
+            return v_flex()
+                .flex_1()
+                .min_h_0()
+                .child(tabs)
+                .child(self.render_runs(cx))
+                .into_any_element();
+        }
         v_flex()
             .flex_1()
             .min_h_0()
+            .child(tabs)
             .children(self.render_load_run(cx))
             .child(self.render_load_options(suite, page, cx))
             .child(self.render_endpoints(suite, page, cx))

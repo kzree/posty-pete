@@ -479,7 +479,9 @@ mod tests {
         failed.index = 1;
         let results = vec![vec![stored_result(a, "Login", StepState::Passed), failed]];
         let saved = api_run_record(Uuid::nil(), DateTime::UNIX_EPOCH, vec![a, b], results);
-        let RunRecordSummary::Api(api) = saved.summary;
+        let RunRecordSummary::Api(api) = saved.summary else {
+            unreachable!("an API run record");
+        };
         api
     }
 

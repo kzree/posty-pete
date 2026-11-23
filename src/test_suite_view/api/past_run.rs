@@ -14,7 +14,7 @@ use super::{ApiPage, run::ShownRun, step_details::render::details_pane, steps::r
 use crate::test_suite_view::{
     TestSuiteView,
     run::summary_bar,
-    runs::{OpenedRun, outcome_look, outcome_word},
+    runs::{ApiPast, outcome_look, outcome_word},
 };
 
 /// A step of a past run, as its steps list shows it.
@@ -30,12 +30,12 @@ impl TestSuiteView {
     /// result shows: the one selected, or else the first that didn't pass.
     pub(in crate::test_suite_view) fn past_steps(
         &self,
-        opened: &OpenedRun,
-        run: &RunProgress,
+        past: &ApiPast,
     ) -> (Vec<PastStep>, Option<Uuid>) {
-        let shown = ShownRun::past(run, opened.iteration);
+        let run = &past.progress;
+        let shown = ShownRun::past(run, past.iteration);
         let steps = past_steps(run, shown, |id| self.row(id).map(|row| row.name));
-        let selected = opened
+        let selected = past
             .selected_step
             .filter(|id| steps.iter().any(|step| step.id == *id));
         let first_not_passed = || {
@@ -61,14 +61,13 @@ impl TestSuiteView {
         &self,
         record: &TestRunRecord,
         api: &ApiRunRecord,
-        run: &RunProgress,
-        opened: &OpenedRun,
+        past: &ApiPast,
         page: &ApiPage,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
-        let shown = ShownRun::past(run, opened.iteration);
-        let (steps, shown_step) = self.past_steps(opened, run);
+        let shown = ShownRun::past(&past.progress, past.iteration);
+        let (steps, shown_step) = self.past_steps(past);
         let rows = steps
             .iter()
             .enumerate()

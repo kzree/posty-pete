@@ -111,6 +111,13 @@ enum SuiteBody {
 }
 
 impl SuiteBody {
+    fn suite_type(&self) -> SuiteType {
+        match self {
+            Self::Api(_) => SuiteType::Api,
+            Self::Load(_) => SuiteType::Load,
+        }
+    }
+
     fn api(&self) -> Option<&ApiPage> {
         match self {
             Self::Api(page) => Some(page),

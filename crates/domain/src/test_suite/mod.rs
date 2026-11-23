@@ -29,8 +29,8 @@ pub use edit::{
 pub use load::*;
 pub use references::{BrokenReference, ReferenceProblem, references};
 pub use run_record::{
-    ApiRunRecord, MAX_STORED_ITERATIONS, RunOutcome, RunRecordSummary, StoredStepResult,
-    TestRunListing, TestRunRecord,
+    ApiRunRecord, MAX_STORED_ITERATIONS, RunHeadline, RunOutcome, RunRecordSummary,
+    StoredStepResult, TestRunListing, TestRunRecord,
 };
 pub use runner::{EnvironmentOverride, RunContext, RunHandle};
 

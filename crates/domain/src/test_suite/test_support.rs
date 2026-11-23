@@ -8,6 +8,7 @@ use std::{
 use chrono::{DateTime, TimeDelta, Utc};
 use uuid::Uuid;
 
+use super::LoadRunRecord;
 use super::{
     ApiRunRecord, ApiSuite, EndpointStats, Latency, LoadEndpoint, LoadLimits, LoadNote, LoadNotes,
     LoadProgress, LoadRunInfo, LoadSample, LoadSink, LoadSnapshot, LoadStats, LoadTest, RequestRef,
@@ -20,6 +21,10 @@ use crate::{body_format::BodyFormat, request::HttpMethod};
 /// An API run record's `summary` JSON as saved before task 157: three
 /// steps over two iterations, with checks, extracted values and errors.
 pub const API_RUN_RECORD_V1: &str = include_str!("fixtures/api_run_record_v1.json");
+
+/// A load run record's `summary` JSON as first saved (task 153): two
+/// endpoints, capped load, test and endpoint thresholds, one timing out.
+pub const LOAD_RUN_RECORD_V1: &str = include_str!("fixtures/load_run_record_v1.json");
 
 /// A run handle not tied to a run, and what resolves once it's dropped.
 pub fn run_handle() -> (RunHandle, futures::channel::oneshot::Receiver<()>) {
@@ -272,5 +277,17 @@ pub fn api_run_record(
             results,
             data_file_error: None,
         }),
+    }
+}
+
+/// A finished load run of [`LOAD_RUN_RECORD_V1`], started at `started_at`.
+pub fn load_run_record(suite_id: Uuid, started_at: DateTime<Utc>) -> TestRunRecord {
+    let load: LoadRunRecord = serde_json::from_str(LOAD_RUN_RECORD_V1).unwrap();
+    TestRunRecord {
+        suite_id,
+        started_at,
+        finished_at: started_at + TimeDelta::milliseconds(load.duration_ms as i64),
+        outcome: RunOutcome::Finished,
+        summary: RunRecordSummary::Load(load),
     }
 }
