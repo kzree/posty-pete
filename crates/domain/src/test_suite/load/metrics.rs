@@ -183,7 +183,6 @@ impl LoadSink for LoadCollector {
     fn note(&self, note: LoadNote) {
         let mut notes = lock(&self.notes);
         match note {
-            LoadNote::Clamped(clamped) => notes.clamped = Some(clamped),
             LoadNote::CantReachTargetRate { target, achieved } => {
                 notes.rate_shortfall = Some(RateShortfall { target, achieved });
             }

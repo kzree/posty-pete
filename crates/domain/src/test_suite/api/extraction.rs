@@ -3,8 +3,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::response_query::{Body, cap, header_values, json_query, single_match, unknown_type};
-use crate::{response::Response, variables::is_valid_name};
+use super::response_query::{Body, header_values, json_query, single_match, unknown_type};
+use crate::{response::Response, test_suite::format::cap, variables::is_valid_name};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Extraction {

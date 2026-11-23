@@ -6,9 +6,12 @@ use serde_json::Value;
 use serde_json_path::JsonPath;
 
 use super::response_query::{
-    Body, cap, describe_nodes, header_values, json_query, single_match, unknown_type,
+    Body, describe_nodes, header_values, json_query, single_match, unknown_type,
 };
-use crate::response::{Response, StatusClass};
+use crate::{
+    response::{Response, StatusClass},
+    test_suite::format::cap,
+};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]

@@ -18,11 +18,38 @@ use crate::{
     request::{Auth, KeyValue, Request},
     test_suite::{
         LoadModel, LoadTest, RequestRef, RunContext, RunDuration, Thresholds,
-        test_support::{RecordingSink, load_endpoint, load_limits},
+        test_support::{load_endpoint, load_limits},
     },
 };
 
 const BODY: &str = "hello";
+
+/// Keeps every sample and note it gets.
+#[derive(Default)]
+struct RecordingSink {
+    samples: Mutex<Vec<LoadSample>>,
+    notes: Mutex<Vec<LoadNote>>,
+}
+
+impl RecordingSink {
+    fn samples(&self) -> Vec<LoadSample> {
+        self.samples.lock().unwrap().clone()
+    }
+
+    fn notes(&self) -> Vec<LoadNote> {
+        self.notes.lock().unwrap().clone()
+    }
+}
+
+impl LoadSink for RecordingSink {
+    fn record(&self, sample: LoadSample) {
+        self.samples.lock().unwrap().push(sample);
+    }
+
+    fn note(&self, note: LoadNote) {
+        self.notes.lock().unwrap().push(note);
+    }
+}
 
 struct Reply {
     status: u16,
@@ -336,7 +363,7 @@ fn a_rate_held_back_by_the_users_cap_is_noted_with_the_achieved_rate() {
 }
 
 #[test]
-fn load_over_the_caps_is_clamped_and_noted_first() {
+fn load_over_the_caps_is_clamped() {
     let server = Server::start(|_| ok());
     let (context, refs) = collection(server.addr, &["/a"]);
     let users = load_test(&refs, &[1], LoadModel::VirtualUsers(5));
@@ -349,7 +376,7 @@ fn load_over_the_caps_is_clamped_and_noted_first() {
     assert_eq!(plan.clamped(), Some(clamped));
 
     let (_, notes, _) = run_for(plan, Duration::from_millis(100));
-    assert_eq!(notes, [LoadNote::Clamped(clamped)]);
+    assert!(notes.is_empty(), "{notes:?}");
     assert!(server.max_active() <= 2, "{}", server.max_active());
 
     let rate = load_test(&refs, &[1], LoadModel::RequestsPerSecond(1000));

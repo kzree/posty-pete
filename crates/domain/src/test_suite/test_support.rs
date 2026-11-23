@@ -1,20 +1,16 @@
 //! Builders for suites, steps, step results and run records in tests.
 
-use std::{
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use chrono::{DateTime, TimeDelta, Utc};
 use uuid::Uuid;
 
 use super::LoadRunRecord;
 use super::{
-    ApiRunRecord, ApiSuite, EndpointStats, Latency, LoadEndpoint, LoadLimits, LoadNote, LoadNotes,
-    LoadProgress, LoadRunInfo, LoadSample, LoadSink, LoadSnapshot, LoadStats, LoadTest, RequestRef,
-    ResponsePreview, RunDuration, RunEndpoint, RunEvent, RunHandle, RunOutcome, RunRecordSummary,
-    RunSummary, Step, StepResult, StepState, StoredStepResult, SuiteKind, SuiteType, Tally,
-    TestRunRecord, TestSuite,
+    ApiRunRecord, ApiSuite, EndpointStats, Latency, LoadEndpoint, LoadLimits, LoadNotes,
+    LoadProgress, LoadRunInfo, LoadSnapshot, LoadStats, LoadTest, RequestRef, ResponsePreview,
+    RunDuration, RunEndpoint, RunEvent, RunHandle, RunOutcome, RunRecordSummary, RunSummary, Step,
+    StepResult, StepState, StoredStepResult, SuiteKind, SuiteType, Tally, TestRunRecord, TestSuite,
 };
 use crate::{body_format::BodyFormat, request::HttpMethod};
 
@@ -154,33 +150,6 @@ pub fn load_stats(requests: u64, latency_ms: [u64; 4]) -> LoadStats {
             max,
         }),
         ..LoadStats::default()
-    }
-}
-
-/// Keeps every sample and note it gets.
-#[derive(Default)]
-pub struct RecordingSink {
-    pub samples: Mutex<Vec<LoadSample>>,
-    pub notes: Mutex<Vec<LoadNote>>,
-}
-
-impl RecordingSink {
-    pub fn samples(&self) -> Vec<LoadSample> {
-        self.samples.lock().unwrap().clone()
-    }
-
-    pub fn notes(&self) -> Vec<LoadNote> {
-        self.notes.lock().unwrap().clone()
-    }
-}
-
-impl LoadSink for RecordingSink {
-    fn record(&self, sample: LoadSample) {
-        self.samples.lock().unwrap().push(sample);
-    }
-
-    fn note(&self, note: LoadNote) {
-        self.notes.lock().unwrap().push(note);
     }
 }
 

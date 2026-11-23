@@ -188,45 +188,6 @@ impl LoadRow<'_> {
     }
 }
 
-/// "50 virtual users", "1 request per second".
-pub fn load_text(load: LoadModel) -> String {
-    let (count, one, many) = match load {
-        LoadModel::VirtualUsers(n) => (n, "virtual user", "virtual users"),
-        LoadModel::RequestsPerSecond(n) => (n, "request per second", "requests per second"),
-    };
-    format!("{count} {}", if count == 1 { one } else { many })
-}
-
-/// "virtual users" or "req/s"; with `short`, "users" for virtual users.
-pub fn load_unit(load: LoadModel, short: bool) -> &'static str {
-    match load {
-        LoadModel::VirtualUsers(_) if short => "users",
-        LoadModel::VirtualUsers(_) => "virtual users",
-        LoadModel::RequestsPerSecond(_) => "req/s",
-    }
-}
-
-/// A run's length: "45 s", "2 min", "1 min 30 s".
-pub fn length_text(duration: Duration) -> String {
-    let secs = duration.as_secs();
-    match (secs / 60, secs % 60) {
-        (0, s) => format!("{s} s"),
-        (m, 0) => format!("{m} min"),
-        (m, s) => format!("{m} min {s} s"),
-    }
-}
-
-/// A running clock: "0:05", "12:30", "1:02:03".
-pub fn clock_text(duration: Duration) -> String {
-    let secs = duration.as_secs();
-    let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -380,33 +341,6 @@ mod tests {
 
         progress.abandon(Duration::from_secs(9));
         assert_eq!(progress.end(), Some(end));
-    }
-
-    #[test]
-    fn texts_read_naturally() {
-        assert_eq!(load_text(LoadModel::VirtualUsers(1)), "1 virtual user");
-        assert_eq!(load_text(LoadModel::VirtualUsers(50)), "50 virtual users");
-        assert_eq!(
-            load_text(LoadModel::RequestsPerSecond(1)),
-            "1 request per second"
-        );
-        assert_eq!(
-            load_text(LoadModel::RequestsPerSecond(200)),
-            "200 requests per second"
-        );
-        assert_eq!(
-            load_unit(LoadModel::VirtualUsers(5), false),
-            "virtual users"
-        );
-        assert_eq!(load_unit(LoadModel::VirtualUsers(5), true), "users");
-        assert_eq!(load_unit(LoadModel::RequestsPerSecond(5), true), "req/s");
-        let secs = Duration::from_secs;
-        assert_eq!(length_text(secs(45)), "45 s");
-        assert_eq!(length_text(secs(120)), "2 min");
-        assert_eq!(length_text(secs(90)), "1 min 30 s");
-        assert_eq!(clock_text(Duration::from_millis(5_900)), "0:05");
-        assert_eq!(clock_text(secs(750)), "12:30");
-        assert_eq!(clock_text(secs(3_723)), "1:02:03");
     }
 
     #[test]

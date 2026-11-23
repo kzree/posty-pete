@@ -14,8 +14,7 @@ use super::{
 use crate::{
     request::HttpMethod,
     test_suite::{
-        LoadModel, RequestRef, RunOutcome, RunRecordSummary, TestRunRecord, Thresholds,
-        api::response_query::cap,
+        LoadModel, RequestRef, RunOutcome, RunRecordSummary, TestRunRecord, Thresholds, format::cap,
     },
 };
 

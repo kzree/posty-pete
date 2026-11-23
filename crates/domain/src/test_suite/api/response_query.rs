@@ -8,9 +8,6 @@ use serde_json_path::JsonPath;
 
 use crate::response::Response;
 
-/// Longest `expected` or `actual` text, in characters.
-pub const MAX_RESULT_CHARS: usize = 200;
-
 /// The response body, with its JSON parsed on first use.
 pub(crate) struct Body<'a> {
     response: &'a Response,
@@ -85,11 +82,4 @@ pub(crate) fn unknown_type(value: &Value) -> String {
         .and_then(Value::as_str)
         .unwrap_or("no type")
         .to_owned()
-}
-
-pub(crate) fn cap(text: &str) -> String {
-    match text.char_indices().nth(MAX_RESULT_CHARS) {
-        Some((end, _)) => format!("{}…", &text[..end]),
-        None => text.to_owned(),
-    }
 }

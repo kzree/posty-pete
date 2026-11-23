@@ -14,7 +14,7 @@ const SNAPSHOT_INTERVAL: Duration = Duration::from_millis(500);
 /// [`LoadSnapshot::end`] set, after the last sample; then it closes.
 pub type LoadSnapshots = mpsc::UnboundedReceiver<Arc<LoadSnapshot>>;
 
-/// Runs `plan` like [`spawn_load_run`], collecting its stats.
+/// Runs `plan` like `spawn_load_run`, collecting its stats.
 pub fn spawn_load_test(plan: LoadPlan) -> (RunHandle, LoadSnapshots) {
     spawn_load_test_every(plan, SNAPSHOT_INTERVAL)
 }

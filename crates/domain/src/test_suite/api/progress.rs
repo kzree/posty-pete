@@ -261,19 +261,6 @@ impl RunProgress {
     }
 }
 
-/// E.g. "84 ms", "2.4 s", "1 min 5 s".
-pub fn duration_text(duration: Duration) -> String {
-    let ms = duration.as_millis();
-    match ms {
-        0..1_000 => format!("{ms} ms"),
-        1_000..60_000 => format!("{:.1} s", duration.as_secs_f64()),
-        _ => {
-            let secs = duration.as_secs();
-            format!("{} min {} s", secs / 60, secs % 60)
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use chrono::DateTime;
@@ -576,12 +563,5 @@ mod tests {
             &RunPhase::DataFileFailed("The data file is empty".into())
         );
         assert!(progress.summary().is_none() && !progress.is_running());
-    }
-
-    #[test]
-    fn durations_read_naturally() {
-        assert_eq!(duration_text(Duration::from_millis(84)), "84 ms");
-        assert_eq!(duration_text(Duration::from_millis(2_440)), "2.4 s");
-        assert_eq!(duration_text(Duration::from_secs(65)), "1 min 5 s");
     }
 }

@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::{
     CheckOutcome, CheckResult, ExtractedValue, LoadRunRecord, ResponsePreview, RunPhase,
-    RunProgress, StepResult, StepState, SuiteType, Tally, api::response_query::cap,
+    RunProgress, StepResult, StepState, SuiteType, Tally, format::cap,
 };
 use crate::{body_format::BodyFormat, send_error::SendError};
 

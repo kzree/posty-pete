@@ -13,7 +13,7 @@ use std::{
 use futures::{channel::oneshot, future::join};
 use tokio::{task::JoinSet, time::Instant};
 
-use super::{Clamped, LoadPlan, lock, weights::WeightedPicker};
+use super::{LoadPlan, lock, weights::WeightedPicker};
 use crate::{
     http,
     test_suite::{LoadModel, RunHandle},
@@ -28,7 +28,7 @@ const LAGGING_SHARE: f64 = 0.9;
 
 /// Where a run reports its requests and notes. Called from the runtime's
 /// worker threads, so keep it quick.
-pub trait LoadSink: Send + Sync + 'static {
+pub(crate) trait LoadSink: Send + Sync + 'static {
     fn record(&self, sample: LoadSample);
     fn note(&self, note: LoadNote);
 }
@@ -36,7 +36,7 @@ pub trait LoadSink: Send + Sync + 'static {
 /// One finished request. Requests cut off by the end or a stop aren't
 /// reported.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LoadSample {
+pub(crate) struct LoadSample {
     /// The endpoint's index in [`LoadPlan::endpoints`].
     pub endpoint: usize,
     /// From sending until the body was read, or until the error.
@@ -47,7 +47,7 @@ pub struct LoadSample {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SampleOutcome {
+pub(crate) enum SampleOutcome {
     /// A 2xx response.
     Ok,
     NonSuccess(u16),
@@ -56,9 +56,7 @@ pub enum SampleOutcome {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LoadNote {
-    /// Sent first when the load was clamped to the settings' cap.
-    Clamped(Clamped),
+pub(crate) enum LoadNote {
     /// Requests per second only: the last window's rate fell short of the
     /// target. Sent for every window that does.
     CantReachTargetRate { target: u32, achieved: u32 },
@@ -76,7 +74,7 @@ pub struct LoadEnd {
 
 /// Runs `plan` until its duration ends or the handle is cancelled or
 /// dropped; either way requests in flight are aborted.
-pub fn spawn_load_run(
+pub(crate) fn spawn_load_run(
     plan: LoadPlan,
     sink: Arc<dyn LoadSink>,
 ) -> (RunHandle, oneshot::Receiver<LoadEnd>) {
@@ -103,9 +101,6 @@ async fn run(
     end: oneshot::Sender<LoadEnd>,
 ) {
     let start = Instant::now();
-    if let Some(clamped) = shared.plan.clamped {
-        shared.sink.note(LoadNote::Clamped(clamped));
-    }
     let mut tasks = JoinSet::new();
     let cancelled = {
         let generate = async {

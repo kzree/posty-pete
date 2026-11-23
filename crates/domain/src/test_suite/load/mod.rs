@@ -12,11 +12,9 @@ mod weights;
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-pub use engine::{LoadEnd, LoadNote, LoadSample, LoadSink, SampleOutcome, spawn_load_run};
-pub use live::{
-    LatencyLevels, LoadProgress, LoadRow, LoadRunInfo, RunEndpoint, clock_text, length_text,
-    load_text, load_unit,
-};
+pub use engine::LoadEnd;
+pub(crate) use engine::{LoadNote, LoadSample, LoadSink, SampleOutcome, spawn_load_run};
+pub use live::{LatencyLevels, LoadProgress, LoadRow, LoadRunInfo, RunEndpoint};
 use metrics::LoadCollector;
 pub use metrics::{EndpointStats, Latency, LoadNotes, LoadSnapshot, LoadStats, RateShortfall};
 pub use plan::{Clamped, LoadLimits, LoadPlan, LoadStartError, PlannedEndpoint};
