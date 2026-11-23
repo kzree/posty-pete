@@ -1,8 +1,8 @@
 use domain::test_suite::{LoadProgress, LoadRow, ThresholdLevel};
 use gpui::{
-    AnyElement, App, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, Div, ElementId, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, Pixels, Role, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     ActiveTheme, Icon, IconName, Sizable, h_flex, scroll::ScrollableElement as _, spinner::Spinner,
@@ -19,7 +19,8 @@ use crate::{
 
 const COUNT_WIDTH: Pixels = px(72.);
 const LATENCY_WIDTH: Pixels = px(84.);
-const NAME_MIN_WIDTH: Pixels = px(160.);
+const NAME_MIN_WIDTH: Pixels = px(200.);
+const COLUMN_GAP: Pixels = px(8.);
 /// Rows beyond this height scroll.
 const ROWS_MAX_HEIGHT: Pixels = px(240.);
 
@@ -42,7 +43,8 @@ impl TestSuiteView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let run = self.load_run()?;
-        Some(render_progress(run, LoadPhase::of(run, self.stopping), cx))
+        let phase = LoadPhase::of(run, self.stopping);
+        Some(render_progress(run, phase, &self.load_results_scroll(), cx))
     }
 }
 
@@ -51,6 +53,7 @@ impl TestSuiteView {
 pub(in crate::test_suite_view) fn render_progress(
     run: &LoadProgress,
     phase: LoadPhase,
+    scroll: &ScrollHandle,
     cx: &App,
 ) -> AnyElement {
     let status = summary_bar(
@@ -74,7 +77,7 @@ pub(in crate::test_suite_view) fn render_progress(
         .pb_2()
         .child(status)
         .child(render_notes(run, cx))
-        .child(render_table(run, cx))
+        .child(render_table(run, scroll, cx))
         .into_any_element()
 }
 
@@ -114,30 +117,40 @@ fn render_notes(run: &LoadProgress, cx: &App) -> impl IntoElement {
         }))
 }
 
-fn render_table(run: &LoadProgress, cx: &App) -> impl IntoElement {
+/// The Endpoint column stays put while the number columns scroll sideways
+/// together: each row's numbers scroll on the one shared handle.
+fn render_table(run: &LoadProgress, scroll: &ScrollHandle, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let running = run.is_running();
     let rows = run.rows();
     let any_thresholds = rows
         .iter()
         .any(|row| row.thresholds.warning_ms.is_some() || row.thresholds.danger_ms.is_some());
-    let header = h_flex()
-        .px_2()
-        .py_1()
-        .gap_2()
+    let header = table_row()
         .bg(theme.muted)
         .text_color(theme.muted_foreground)
         .font_weight(FontWeight::MEDIUM)
         .child(name_cell().child("Endpoint"))
-        .children(
-            COLUMNS
-                .iter()
-                .map(|(label, width)| number_cell(*width).child(*label)),
+        .child(
+            number_strip("load-results-header", scroll).children(
+                COLUMNS
+                    .iter()
+                    .map(|(label, width)| number_cell(*width).child(*label)),
+            ),
         );
     let (total, endpoints) = rows.split_last().expect("rows end with the total");
-    let endpoint_rows = endpoints
-        .iter()
-        .map(|row| render_row(row, running, cx).into_any_element());
+    let endpoint_rows = endpoints.iter().enumerate().map(|(ix, row)| {
+        render_row(row, ("load-results-row", ix).into(), running, scroll, cx)
+            .border_t_1()
+            .border_color(theme.border.opacity(0.5))
+            .into_any_element()
+    });
+    let total_row = render_row(total, "load-results-total".into(), running, scroll, cx)
+        .relative()
+        .font_weight(FontWeight::SEMIBOLD)
+        .border_t_1()
+        .border_color(theme.border)
+        .child(scrollbar_overlay(scroll));
     v_flex()
         .mx_4()
         .mt_1()
@@ -158,18 +171,12 @@ fn render_table(run: &LoadProgress, cx: &App) -> impl IntoElement {
                         .overflow_y_scrollbar()
                         .child(v_flex().children(endpoint_rows)),
                 )
-                .child(
-                    render_row(total, running, cx)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .border_t_1()
-                        .border_color(theme.border),
-                ),
+                .child(total_row),
         )
         .when(any_thresholds, |this| this.child(legend(cx)))
 }
 
-fn render_row(row: &LoadRow, running: bool, cx: &App) -> Div {
-    let theme = cx.theme();
+fn render_row(row: &LoadRow, id: ElementId, running: bool, scroll: &ScrollHandle, cx: &App) -> Div {
     let cells = RowCells::new(row, running);
     let name: AnyElement = match row.endpoint {
         Some(endpoint) => h_flex()
@@ -193,23 +200,52 @@ fn render_row(row: &LoadRow, running: bool, cx: &App) -> Div {
         non_success,
         ..
     } = cells;
-    h_flex()
-        .px_2()
-        .py_1()
-        .gap_2()
-        .border_t_1()
-        .border_color(theme.border.opacity(0.5))
-        .child(name_cell().child(name))
-        .child(count(requests, COLUMNS[0].1))
-        .child(count(rate, COLUMNS[1].1))
-        .children(latencies.map(|cell| latency_cell(cell, cx)))
-        .child(count(timeouts, COLUMNS[6].1))
-        .child(count(connection_errors, COLUMNS[7].1))
-        .child(count(non_success, COLUMNS[8].1))
+    table_row().child(name_cell().child(name)).child(
+        number_strip(id, scroll)
+            .child(count(requests, COLUMNS[0].1))
+            .child(count(rate, COLUMNS[1].1))
+            .children(latencies.map(|cell| latency_cell(cell, cx)))
+            .child(count(timeouts, COLUMNS[6].1))
+            .child(count(connection_errors, COLUMNS[7].1))
+            .child(count(non_success, COLUMNS[8].1)),
+    )
 }
 
+fn table_row() -> Div {
+    h_flex().px_2().py_1().gap(COLUMN_GAP)
+}
+
+/// Takes the space the number columns leave, down to its minimum width.
 fn name_cell() -> Div {
     div().flex_1().min_w(NAME_MIN_WIDTH).overflow_hidden()
+}
+
+/// As wide as the number columns, and narrower when they don't fit.
+fn numbers_area() -> Div {
+    let widths = COLUMNS.iter().fold(px(0.), |sum, (_, width)| sum + *width);
+    let gaps = COLUMN_GAP * (COLUMNS.len() - 1) as f32;
+    div().flex_basis(widths + gaps).min_w_0()
+}
+
+fn number_strip(id: impl Into<ElementId>, scroll: &ScrollHandle) -> Stateful<Div> {
+    numbers_area()
+        .flex()
+        .items_center()
+        .gap(COLUMN_GAP)
+        .id(id)
+        .overflow_x_scroll()
+        .restrict_scroll_to_axis()
+        .track_scroll(scroll)
+}
+
+/// Laid out like a row so the scrollbar spans just the number columns, and
+/// outside the strips so it doesn't scroll with them.
+fn scrollbar_overlay(scroll: &ScrollHandle) -> Div {
+    table_row()
+        .absolute()
+        .inset_0()
+        .child(name_cell())
+        .child(numbers_area().h_full().horizontal_scrollbar(scroll))
 }
 
 fn number_cell(width: Pixels) -> Div {

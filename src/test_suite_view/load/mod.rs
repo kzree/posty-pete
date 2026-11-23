@@ -4,7 +4,10 @@
 use std::sync::Arc;
 
 use domain::test_suite::{self, LoadEndpoint, LoadProgress, TestSuite, Thresholds};
-use gpui::{AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div};
+use gpui::{
+    AnyElement, Context, IntoElement, ParentElement, ScrollHandle, SharedString, Styled, Window,
+    div,
+};
 use gpui_component::v_flex;
 use uuid::Uuid;
 
@@ -33,6 +36,8 @@ pub(super) struct LoadPage {
     pub(super) last_fixed_secs: Option<u32>,
     /// The test's current or last run, from [`TestSuiteView::set_load_run`].
     pub(super) run: Option<LoadProgress>,
+    /// The results table's sideways scroll, shared by its rows.
+    pub(super) results_scroll: ScrollHandle,
 }
 
 impl LoadPage {
@@ -46,6 +51,7 @@ impl LoadPage {
             duration_unit: DurationUnit::Seconds,
             last_fixed_secs: None,
             run: None,
+            results_scroll: ScrollHandle::new(),
         }
     }
 
@@ -55,6 +61,7 @@ impl LoadPage {
             .retain(|number| matches!(number.field, NumberField::Load(_)));
         self.last_fixed_secs = None;
         self.run = None;
+        self.results_scroll = ScrollHandle::new();
     }
 
     pub(super) fn is_running(&self) -> bool {

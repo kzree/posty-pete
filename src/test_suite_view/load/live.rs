@@ -9,7 +9,7 @@ use domain::{
     },
     text::count_text,
 };
-use gpui::{App, Context, Hsla};
+use gpui::{App, Context, Hsla, ScrollHandle};
 use gpui_component::ActiveTheme;
 
 use super::super::{SuiteBody, TestSuiteView};
@@ -209,6 +209,13 @@ impl TestSuiteView {
         match &self.body {
             SuiteBody::Load(page) => page.run.as_ref(),
             SuiteBody::Api(_) => None,
+        }
+    }
+
+    pub(in crate::test_suite_view) fn load_results_scroll(&self) -> ScrollHandle {
+        match &self.body {
+            SuiteBody::Load(page) => page.results_scroll.clone(),
+            SuiteBody::Api(_) => ScrollHandle::new(),
         }
     }
 }

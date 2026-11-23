@@ -23,6 +23,7 @@ impl TestSuiteView {
             .child(render_progress(
                 progress,
                 LoadPhase::of(progress, false),
+                &self.load_results_scroll(),
                 cx,
             ))
             .into_any_element()

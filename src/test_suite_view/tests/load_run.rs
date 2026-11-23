@@ -107,3 +107,19 @@ fn api_suites_ignore_load_runs(cx: &mut TestAppContext) {
         assert!(!view.is_running());
     });
 }
+
+#[gpui::test]
+fn a_narrow_window_scrolls_the_results_numbers_sideways(cx: &mut TestAppContext) {
+    let f = fixture();
+    let suite = load_test(None, vec![load_endpoint(f.health, 1)]);
+    let (view, _, cx) = open(&f, &suite, cx);
+    let progress = load_progress(suite.load().unwrap());
+    view.update(cx, |view, cx| view.set_load_run(Some(progress), cx));
+    let max_offset = |width: f32, cx: &mut VisualTestContext| {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(800.)));
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| view.load_results_scroll().max_offset().x)
+    };
+    assert!(max_offset(600., cx) > gpui::px(0.));
+    assert_eq!(max_offset(1600., cx), gpui::px(0.));
+}
